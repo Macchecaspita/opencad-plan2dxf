@@ -1,22 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! `plan2dxf disegno.pdf [-o disegno.dxf] [--pagina N] [--scala 100]`
+//! `plan2dxf disegno.pdf [-o disegno.dxf] [--pagina N] [--scala 100] [--unita m] [--solo-scala]`
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use plan2dxf_core::{to_dxf, Layer, Options};
+use plan2dxf_core::{to_dxf, Layer, Options, Unit};
 
 const HELP: &str = "\
 Plan2DXF — dal disegno architettonico al DXF, con muri e quote sui loro layer.
 
 Uso:
-  plan2dxf <file> [-o <uscita.dxf>] [--pagina N] [--scala S]
+  plan2dxf <file> [-o <uscita.dxf>] [--pagina N] [--scala S] [--unita U] [--solo-scala]
 
-  <file>         PDF vettoriale (le scansioni arriveranno in una prossima versione)
-  -o, --output   file DXF da scrivere (predefinito: stesso nome, estensione .dxf)
-  -p, --pagina   pagina del PDF, da 1 (predefinita: 1)
-  -s, --scala    scala del disegno, per esempio 100 per 1:100; il DXF è in
-                 millimetri reali (predefinita: 1, millimetri sulla carta)
+  <file>          PDF vettoriale (le scansioni arriveranno in una prossima versione)
+  -o, --output    file DXF da scrivere (predefinito: stesso nome, estensione .dxf)
+  -p, --pagina    pagina del PDF, da 1 (predefinita: 1)
+  -s, --scala     scala del disegno, per esempio 100 per 1:100
+                  (predefinita: ricavata dai valori delle quote)
+  -u, --unita     unità dei valori delle quote: m, cm o mm
+                  (predefinita: ricavata dai valori)
+  --solo-scala    porta il disegno in scala senza adattarlo alle quote
+
+Il DXF è in millimetri reali. Le quote che il disegno non riesce a rispettare
+finiscono sul layer QUOTE_DA_VERIFICARE e vengono elencate qui.
 ";
 
 fn main() -> ExitCode {
@@ -39,10 +45,15 @@ fn main() -> ExitCode {
                 Some(p) if p >= 1 => opt.page = p,
                 _ => return fail("--pagina vuole un numero da 1 in su"),
             },
-            "-s" | "--scala" | "--scale" => match args.next().and_then(|v| v.replace(',', ".").parse::<f64>().ok()) {
-                Some(s) if s > 0.0 => opt.scale = s,
+            "-s" | "--scala" | "--scale" => match args.next().and_then(|v| v.trim_start_matches("1:").replace(',', ".").parse::<f64>().ok()) {
+                Some(s) if s > 0.0 => opt.scale = Some(s),
                 _ => return fail("--scala vuole un numero maggiore di zero"),
             },
+            "-u" | "--unita" | "--unità" | "--unit" => match args.next().as_deref().and_then(Unit::parse) {
+                Some(u) => opt.unit = Some(u),
+                None => return fail("--unita vuole m, cm o mm"),
+            },
+            "--solo-scala" | "--scale-only" => opt.adjust = false,
             _ if a.starts_with('-') => return fail(&format!("opzione sconosciuta: {a}")),
             _ => input = Some(PathBuf::from(a)),
         }
@@ -74,7 +85,10 @@ fn main() -> ExitCode {
         d.dimensions.len()
     );
     for n in &d.notes {
-        println!("  nota: {n}");
+        println!("  {n}");
+    }
+    for c in d.report.conflict_lines() {
+        println!("  - {c}");
     }
     ExitCode::SUCCESS
 }

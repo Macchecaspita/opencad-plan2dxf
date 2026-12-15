@@ -5,3 +5,4 @@
 /THIRD_PARTY_LICENSES.txt
 *.dxf
 !tests/fixtures/*.dxf
+/.claude

@@ -8,14 +8,6 @@ use plan2dxf_core::{to_dxf, Layer, Options};
 /// A4 page: a 5 m wall at 1:100 drawn with a 0.7 mm pen, a thin window, and
 /// a dimension line below the wall with the value "5.00" and its ticks.
 fn sample_pdf() -> Vec<u8> {
-    let mut doc = Document::with_version("1.5");
-    let pages_id = doc.new_object_id();
-    let font_id = doc.add_object(dictionary! {
-        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
-    });
-    let mm = 72.0 / 25.4;
-    let op = |o: &str, v: Vec<Object>| Operation::new(o, v);
-    let r = |x: f64| Object::Real(x * mm);
     let ops = vec![
         // Everything 20 mm from the lower left corner, through a cm.
         op("q", vec![]),
@@ -57,6 +49,25 @@ fn sample_pdf() -> Vec<u8> {
         op("Tj", vec![Object::string_literal("Soggiorno")]),
         op("ET", vec![]),
     ];
+    page_pdf(ops)
+}
+
+fn op(o: &str, v: Vec<Object>) -> Operation {
+    Operation::new(o, v)
+}
+
+/// A length in mm on the paper, in PDF points.
+fn r(x: f64) -> Object {
+    Object::Real(x * 72.0 / 25.4)
+}
+
+/// A one-page A4 PDF with this content and the font F1 (Helvetica).
+fn page_pdf(ops: Vec<Operation>) -> Vec<u8> {
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let font_id = doc.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+    });
     let content = Content { operations: ops };
     let content_id = doc.add_object(Stream::new(dictionary! {}, content.encode().unwrap()));
     let page_id = doc.add_object(dictionary! {
@@ -84,7 +95,7 @@ fn walls_dimensions_and_texts_on_their_layers() {
     let pdf = sample_pdf();
     // Kept for trying the web page and the plugin by hand.
     let _ = std::fs::write(std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("esempio.pdf"), &pdf);
-    let (dxf, d) = to_dxf(&pdf, &Options { page: 1, scale: 100.0 }).unwrap();
+    let (dxf, d) = to_dxf(&pdf, &Options { scale: Some(100.0), ..Options::default() }).unwrap();
     assert_eq!(d.count(Layer::Walls), 2, "{:?}", d.lines);
     assert_eq!(d.count(Layer::Dimensions), 5, "{:?}", d.lines);
     assert_eq!(d.count(Layer::Other), 4);
@@ -98,7 +109,19 @@ fn walls_dimensions_and_texts_on_their_layers() {
     assert_eq!(room.layer, Layer::Texts);
     assert!((room.height - 250.0).abs() < 1.0);
     assert!(dxf.contains("MURI") && dxf.contains("QUOTE") && dxf.contains("Soggiorno"));
-    assert!(d.notes.is_empty(), "{:?}", d.notes);
+    assert_eq!(d.notes, ["Scala 1:100 (indicata), quote in m. Disegno adattato a 1 quota."]);
+}
+
+#[test]
+fn the_scale_comes_from_the_values() {
+    let (_, d) = to_dxf(&sample_pdf(), &Options::default()).unwrap();
+    assert_eq!(d.report.scale, 100.0);
+    assert!(d.report.scale_found);
+    assert_eq!(d.report.unit, Some(plan2dxf_core::Unit::Metres));
+    assert!(d.report.conflicts.is_empty());
+    let wall = d.lines.iter().find(|l| l.layer == Layer::Walls).unwrap();
+    let len = ((wall.b[0] - wall.a[0]).powi(2) + (wall.b[1] - wall.a[1]).powi(2)).sqrt();
+    assert!((len - 5000.0).abs() < 1.0, "{len}");
 }
 
 #[test]
@@ -106,4 +129,62 @@ fn images_are_not_read_yet() {
     let png = b"\x89PNG\r\n\x1a\n0000";
     let e = to_dxf(png, &Options::default()).unwrap_err();
     assert!(e.to_string().contains("prossima versione"));
+}
+
+/// A dimension: line from `a` to `b` (horizontal or vertical), ticks and
+/// extension lines toward the drawing, the value written above it.
+fn dimension(ops: &mut Vec<Operation>, a: [f64; 2], b: [f64; 2], value: &str) {
+    let vertical = a[0] == b[0];
+    ops.push(op("w", vec![r(0.18)]));
+    for (p, q) in [(a, b)] {
+        ops.push(op("m", vec![r(p[0]), r(p[1])]));
+        ops.push(op("l", vec![r(q[0]), r(q[1])]));
+    }
+    for e in [a, b] {
+        ops.push(op("m", vec![r(e[0] - 1.0), r(e[1] - 1.0)]));
+        ops.push(op("l", vec![r(e[0] + 1.0), r(e[1] + 1.0)]));
+        if vertical {
+            ops.push(op("m", vec![r(e[0] - 2.0), r(e[1])]));
+            ops.push(op("l", vec![r(e[0] + 6.0), r(e[1])]));
+        } else {
+            ops.push(op("m", vec![r(e[0]), r(e[1] - 2.0)]));
+            ops.push(op("l", vec![r(e[0]), r(e[1] + 6.0)]));
+        }
+    }
+    ops.push(op("S", vec![]));
+    let mid = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+    ops.push(op("BT", vec![]));
+    ops.push(op("Tf", vec!["F1".into(), r(2.5)]));
+    let m = if vertical { [0.0, 1.0, -1.0, 0.0, mid[0] - 0.8, mid[1] - 3.0] } else { [1.0, 0.0, 0.0, 1.0, mid[0] - 3.0, mid[1] + 0.8] };
+    ops.push(op("Tm", vec![m[0].into(), m[1].into(), m[2].into(), m[3].into(), r(m[4]), r(m[5])]));
+    ops.push(op("Tj", vec![Object::string_literal(value)]));
+    ops.push(op("ET", vec![]));
+}
+
+/// A 4.00 × 3.00 m room drawn by eye at 1:100 (42 × 29 mm), with a chain of
+/// dimensions 1.00 + 3.20 that does not agree with the total 4.00.
+fn room_pdf() -> Vec<u8> {
+    let (x0, y0) = (60.0, 150.0);
+    let mut ops = vec![op("w", vec![r(0.7)]), op("re", vec![r(x0), r(y0), r(42.0), r(29.0)]), op("S", vec![])];
+    dimension(&mut ops, [x0, y0 - 10.0], [x0 + 42.0, y0 - 10.0], "4.00");
+    dimension(&mut ops, [x0, y0 - 20.0], [x0 + 10.0, y0 - 20.0], "1.00");
+    dimension(&mut ops, [x0 + 10.0, y0 - 20.0], [x0 + 42.0, y0 - 20.0], "3.20");
+    dimension(&mut ops, [x0 + 52.0, y0], [x0 + 52.0, y0 + 29.0], "3.00");
+    page_pdf(ops)
+}
+
+#[test]
+fn a_room_drawn_by_eye_takes_its_measures_and_the_disagreement_is_reported() {
+    let pdf = room_pdf();
+    let _ = std::fs::write(std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("esempio_stanza.pdf"), &pdf);
+    let (dxf, d) = to_dxf(&pdf, &Options::default()).unwrap();
+    assert_eq!(d.dimensions.len(), 4, "{:?}", d.dimensions);
+    assert_eq!(d.report.scale, 100.0);
+    // The height has one value only: met exactly.
+    let walls: Vec<_> = d.lines.iter().filter(|l| l.layer == Layer::Walls).collect();
+    let height = walls.iter().map(|l| (l.b[1] - l.a[1]).abs()).fold(0.0, f64::max);
+    assert!((height - 3000.0).abs() < 1.0, "{height}");
+    // 1.00 + 3.20 against 4.00: reported, and on the layer to check.
+    assert!(!d.report.conflicts.is_empty());
+    assert!(dxf.contains("QUOTE_DA_VERIFICARE"));
 }

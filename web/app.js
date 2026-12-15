@@ -7,6 +7,7 @@ const LAYERS = {
   QUOTE: { color: "#2e8b3d", width: 1, label: "Quote" },
   TESTI: { color: "#b8860b", width: 1, label: "Testi" },
   ALTRO: { color: "#a8a7a2", width: 1, label: "Altro" },
+  QUOTE_DA_VERIFICARE: { color: "#c0392b", width: 1, label: "Quote da verificare" },
 };
 const visible = Object.fromEntries(Object.keys(LAYERS).map((k) => [k, true]));
 
@@ -34,13 +35,14 @@ async function load(file) {
 
 function run() {
   if (!bytes) return;
-  const scale = parseFloat(String($("scale").value).replace(",", ".")) || 1;
+  const scale = parseFloat(String($("scale").value).replace(",", ".")) || 0;
   try {
-    result = convert(bytes, parseInt($("page").value, 10) || 1, scale);
+    result = convert(bytes, parseInt($("page").value, 10) || 1, scale, $("unit").value, $("adjust").checked);
   } catch (e) {
     result = null;
     $("download").disabled = true;
     $("notes").innerHTML = "";
+    $("conflicts").innerHTML = "";
     status(String(e.message || e), true);
     draw(null);
     return;
@@ -56,6 +58,13 @@ function run() {
     li.textContent = n;
     $("notes").append(li);
   }
+  $("conflicts").innerHTML = "";
+  for (const c of p.report.conflicts) {
+    const li = document.createElement("li");
+    li.textContent = c[2];
+    $("conflicts").append(li);
+  }
+  if (!$("scale").value && p.report.found) $("scale").placeholder = `auto (${p.report.scale})`;
   $("download").disabled = false;
   draw(p);
 }
@@ -80,6 +89,7 @@ function draw(p) {
   const X = (x) => pad + (x - x0) * k;
   const Y = (y) => c.height - pad - (y - y0) * k;
   for (const name of ["ALTRO", "QUOTE", "MURI"]) {
+    if (!LAYERS[name]) continue;
     if (!visible[name]) continue;
     g.strokeStyle = LAYERS[name].color;
     g.lineWidth = LAYERS[name].width * dpr;
@@ -103,6 +113,16 @@ function draw(p) {
     g.font = `${h}px system-ui, sans-serif`;
     g.fillText(t[4], 0, 0);
     g.restore();
+  }
+  // The dimensions to check: a red ring around each.
+  if (visible.QUOTE_DA_VERIFICARE) {
+    g.strokeStyle = LAYERS.QUOTE_DA_VERIFICARE.color;
+    g.lineWidth = 2 * dpr;
+    for (const c of p.report.conflicts) {
+      g.beginPath();
+      g.arc(X(c[0]), Y(c[1]), 12 * dpr, 0, 2 * Math.PI);
+      g.stroke();
+    }
   }
 }
 
@@ -137,6 +157,8 @@ async function main() {
   $("convert").addEventListener("click", run);
   $("page").addEventListener("change", run);
   $("scale").addEventListener("change", run);
+  $("unit").addEventListener("change", run);
+  $("adjust").addEventListener("change", run);
   $("download").addEventListener("click", () => {
     if (!result) return;
     const blob = new Blob([result.dxf], { type: "application/dxf" });

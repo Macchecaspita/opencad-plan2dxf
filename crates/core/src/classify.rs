@@ -149,20 +149,13 @@ pub fn classify(raw: &Raw) -> Drawing {
             .min_by(|a, b| a.1.total_cmp(&b.1));
         let Some((i, _)) = best else { continue };
         segs[i].layer = Layer::Dimensions;
-        let (a, b) = (segs[i].a, segs[i].b);
-        d.dimensions.push(Dimension { a, b, text: t.value.trim().to_string(), value });
-        // Ticks, arrows and extension lines: thin pieces touching the ends.
         let reach = (t.height * 0.8).max(1.0);
-        for s in segs.iter_mut().filter(|s| s.layer == Layer::Other) {
-            let touches = [a, b].iter().any(|e| dist(s.a, *e) < reach || dist(s.b, *e) < reach || point_seg(*e, s.a, s.b) < 0.05);
-            let short = dist(s.a, s.b) < 3.0 * reach;
-            let v = sub(b, a);
-            let w = sub(s.b, s.a);
-            let across = cross(v, w).abs() / (dot(v, v).sqrt() * dot(w, w).sqrt()).max(1e-9) > 0.95;
-            if touches && (short || across) {
-                s.layer = Layer::Dimensions;
-            }
+        let (a, b, marks) = span(&segs, i, mid, reach);
+        for m in marks {
+            segs[m].layer = Layer::Dimensions;
         }
+        let label = d.texts.len() - 1;
+        d.dimensions.push(Dimension { a, b, text: t.value.trim().to_string(), value, label });
     }
 
     d.lines = segs.into_iter().map(|s| Line { a: s.a, b: s.b, layer: s.layer }).collect();
@@ -178,15 +171,55 @@ pub fn classify(raw: &Raw) -> Drawing {
     d
 }
 
-/// Distance of `p` from the segment `a`–`b`.
-fn point_seg(p: P2, a: P2, b: P2) -> f64 {
+/// What a dimension measures: the stretch of the dimension line `segs[line]`
+/// between the two marks around the text's middle `mid`.
+///
+/// Marks are where ticks, arrows or extension lines meet the line, and its
+/// ends. So a chain of dimensions drawn as one long line gives each value
+/// its own piece, and a line drawn a little past its ticks (as AutoCAD does
+/// with architectural ticks) measures between the ticks.
+///
+/// Returns the two ends and the segments that make the marks.
+fn span(segs: &[Seg], line: usize, mid: P2, reach: f64) -> (P2, P2, Vec<usize>) {
+    let (a, b) = (segs[line].a, segs[line].b);
     let v = sub(b, a);
-    let l2 = dot(v, v);
-    if l2 == 0.0 {
-        return dist(p, a);
+    let len = dot(v, v).sqrt();
+    let u = [v[0] / len, v[1] / len];
+    // Position along the line, and the segment making the mark.
+    let mut marks: Vec<(f64, Option<usize>)> = vec![(0.0, None), (len, None)];
+    for (k, s) in segs.iter().enumerate() {
+        if k == line {
+            continue;
+        }
+        let w = sub(s.b, s.a);
+        let wl = dot(w, w).sqrt();
+        let sin = cross(u, w) / wl;
+        if wl < 1e-9 || sin.abs() < 0.5 {
+            continue;
+        }
+        // Where the segment's line meets the dimension line.
+        let ha = cross(u, sub(s.a, a));
+        let hb = cross(u, sub(s.b, a));
+        let t = ha / (ha - hb);
+        let p = [s.a[0] + w[0] * t, s.a[1] + w[1] * t];
+        let along = dot(sub(p, a), u);
+        if along < -reach || along > len + reach {
+            continue;
+        }
+        let tick = wl < 3.0 * reach && (-0.2..=1.2).contains(&t);
+        // An extension line ends near the dimension line (or just past it).
+        let extension = s.layer != Layer::Walls && sin.abs() > 0.95 && ha.abs().min(hb.abs()) < 2.0 * reach && (-0.2..=1.2).contains(&t);
+        if tick || extension {
+            marks.push((along.clamp(0.0, len), Some(k)));
+        }
     }
-    let t = (dot(sub(p, a), v) / l2).clamp(0.0, 1.0);
-    dist(p, [a[0] + v[0] * t, a[1] + v[1] * t])
+    let m = dot(sub(mid, a), u).clamp(0.0, len);
+    let lo = marks.iter().filter(|x| x.0 <= m).map(|x| x.0).fold(0.0, f64::max);
+    let hi = marks.iter().filter(|x| x.0 >= m).map(|x| x.0).fold(len, f64::min);
+    // The marks at both ends of the piece (and at the same place).
+    let used = marks.iter().filter(|x| (x.0 - lo).abs() < 0.3 || (x.0 - hi).abs() < 0.3).filter_map(|x| x.1).collect();
+    let at = |t: f64| [a[0] + u[0] * t, a[1] + u[1] * t];
+    (at(lo), at(hi), used)
 }
 
 #[cfg(test)]
@@ -242,6 +275,31 @@ mod tests {
         assert_eq!(d.dimensions.len(), 1);
         assert_eq!(d.dimensions[0].value, 5.0);
         assert_eq!(d.texts.iter().filter(|t| t.layer == Layer::Texts).count(), 1);
+    }
+
+    #[test]
+    fn a_chain_on_one_line_gives_each_value_its_piece() {
+        // One dimension line from -1.5 to 101.5 (drawn past its ticks), ticks
+        // and extension lines at 0, 30 and 100; "3.00" and "7.00" on it.
+        let mut strokes = vec![stroke([-1.5, 0.0], [101.5, 0.0], 0.18)];
+        for x in [0.0, 30.0, 100.0] {
+            strokes.push(stroke([x - 1.0, -1.0], [x + 1.0, 1.0], 0.5));
+            strokes.push(stroke([x, -2.0], [x, 12.0], 0.18));
+        }
+        let raw = Raw {
+            strokes,
+            texts: vec![
+                RawText { at: [12.0, 1.0], height: 2.5, angle: 0.0, value: "3.00".into() },
+                RawText { at: [62.0, 1.0], height: 2.5, angle: 0.0, value: "7.00".into() },
+            ],
+            ..Raw::default()
+        };
+        let d = classify(&raw);
+        assert_eq!(d.dimensions.len(), 2);
+        let ends = |i: usize| (d.dimensions[i].a[0], d.dimensions[i].b[0]);
+        assert_eq!(ends(0), (0.0, 30.0));
+        assert_eq!(ends(1), (30.0, 100.0));
+        assert_eq!(d.count(Layer::Dimensions), 7);
     }
 
     #[test]

@@ -21,12 +21,22 @@
     </label>
     <div class="row">
       <label>Pagina <select id="page" disabled><option>1</option></select></label>
-      <label>Scala 1: <input id="scale" type="number" min="1" step="any" value="100"></label>
+      <label>Scala 1: <input id="scale" type="number" min="1" step="any" placeholder="auto"></label>
+      <label>Quote in <select id="unit">
+        <option value="">auto</option><option value="m">m</option><option value="cm">cm</option><option value="mm">mm</option>
+      </select></label>
+    </div>
+    <div class="row">
+      <label class="check"><input id="adjust" type="checkbox" checked> Adatta il disegno alle quote</label>
+    </div>
+    <div class="row">
       <button id="convert" disabled>Converti</button>
       <button id="download" disabled>Scarica DXF</button>
     </div>
+    <p class="hint">Lascia vuota la scala e «auto» l'unità: le ricava dai valori delle quote.</p>
     <div id="status" role="status"></div>
     <ul id="notes"></ul>
+    <ul id="conflicts"></ul>
   </section>
 
   <section class="view">

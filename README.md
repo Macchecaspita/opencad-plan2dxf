@@ -8,7 +8,8 @@ Plugin per [Open CAD Studio](https://github.com/HakanSeven12/OpenCADStudio),
 > with walls and dimensions on their own layers. A plugin for Open CAD Studio
 > that also works without it: in the browser or from the command line.*
 
-> **Versione di test (0.x).** Oggi legge i **PDF vettoriali** stampati da un CAD.
+> **Versione di test (0.x).** Oggi legge i **PDF vettoriali** stampati da un CAD
+> e li porta a grandezza reale seguendo i valori delle quote.
 > Le altre funzioni sono in arrivo: vedi [Programma dei lavori](#programma-dei-lavori).
 
 ## Tre modi di usarlo, un solo motore
@@ -22,26 +23,35 @@ Plugin per [Open CAD Studio](https://github.com/HakanSeven12/OpenCADStudio),
 Pagina web: **https://macchecaspita.github.io/opencad-plan2dxf/**
 
 ```powershell
-plan2dxf pianta.pdf --scala 100 -o pianta.dxf
+plan2dxf pianta.pdf                 # scala e unità ricavate dalle quote
+plan2dxf pianta.pdf --scala 100 --unita m --solo-scala
 ```
 
-## Cosa fa oggi (0.1)
+## Cosa fa oggi (0.2)
 
 Da un **PDF vettoriale**, quello che si ottiene stampando in PDF da un CAD:
 
 - legge linee, archi e testi, anche dentro i blocchi (form XObject) e con la pagina ruotata;
 - scarta le maschere bianche;
 - mette sul layer **MURI** le linee della penna più pesante, se è nettamente più pesante delle altre, e le campiture piene delle sezioni dei muri;
-- riconosce le **quote**: il numero (`3.45`, `345`, `3,45`), la linea di quota parallela vicino al numero, i trattini o le frecce alle estremità e le linee di richiamo. Le mette sul layer **QUOTE**;
+- riconosce le **quote**: il numero (`3.45`, `345`, `3,45`), la linea di quota parallela vicino al numero, i trattini o le frecce alle estremità e le linee di richiamo. Le mette sul layer **QUOTE**. Anche le quote in catena disegnate su una sola linea: ogni valore prende il suo tratto tra due trattini;
 - mette gli altri testi su **TESTI** e il resto su **ALTRO**;
-- scrive un DXF R12, che si apre con qualsiasi CAD. Le unità sono millimetri reali: millimetri sulla carta per la scala indicata.
+- scrive un DXF R12, che si apre con qualsiasi CAD, in **millimetri reali**.
+
+### Dalle quote alla grandezza reale
+
+1. **Scala e unità.** Ogni quota dice quanto è lunga davvero la sua linea: il valore diviso per la lunghezza sulla carta dà la scala. L'unità (m, cm o mm) è quella che dà una scala consueta (1:50, 1:100…). Se la scala risulta vicina a una consueta entro il 2% viene arrotondata, altrimenti resta quella misurata: così una fotocopia ridotta (per esempio al 71%) esce comunque giusta. Scala e unità si possono anche indicare.
+2. **Adattamento.** Il disegno viene stirato lungo X e lungo Y, tratto per tratto, perché ogni quota orizzontale e verticale misuri il suo valore. Le posizioni sono calcolate con i **minimi quadrati**: il risultato è esatto se le quote sono coerenti tra loro; se non lo sono, la differenza viene distribuita e segnalata. Fuori dalle quote il disegno mantiene la scala.
+3. **Quote da verificare.** Le quote che il disegno non riesce a rispettare, o che contraddicono le altre, finiscono sul layer **QUOTE_DA_VERIFICARE** (rosso) e vengono elencate con la misura che risulta dal disegno.
+
+Limite di oggi: l'adattamento vale per tutto il foglio. Una quota orizzontale sposta le stesse X in tutta la pianta. Le quote oblique vengono solo controllate.
 
 Quando qualcosa non si può leggere lo dice. Per esempio: tutte le linee hanno lo stesso spessore, i testi sono disegnati a linee, oppure il PDF è una scansione.
 
 ## Programma dei lavori
 
 1. ✅ **PDF vettoriale → DXF** con layer MURI, QUOTE, TESTI e ALTRO; pagina web, riga di comando e plugin.
-2. **Misure dalle quote**: scala ricavata dai valori, poi la geometria corretta perché ogni quota misuri il suo valore. Le quote che si contraddicono vengono elencate.
+2. ✅ **Misure dalle quote**: scala e unità ricavate dai valori, geometria adattata perché ogni quota misuri il suo valore, elenco delle quote che si contraddicono.
 3. **Scansioni e foto** (JPG, PNG, TIFF, PDF scansionati): raddrizzamento, vettorializzazione e lettura dei numeri (OCR).
 4. **Fotocopie a pezzi**: più fogli A4 o A3 di una tavola A1 o A0, ricomposti in una sola tavola, anche se leggermente ruotati o rimpiccioliti.
 5. **Più viste nello stesso foglio**: piante e sezioni separate e trattate una per una.

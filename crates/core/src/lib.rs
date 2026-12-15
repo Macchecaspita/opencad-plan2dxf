@@ -5,17 +5,19 @@
 //! The engine knows nothing of who uses it: the command line, the web page
 //! (WebAssembly) and the Open CAD Studio plugin all call [`convert`].
 //!
-//! What works now: vector PDF printed from a CAD.
-//! What is planned: the drawing fitted to the dimension values, scans and
+//! What works now: vector PDF printed from a CAD, brought to real size by
+//! its dimension values.
+//! What is planned: scans and
 //! photocopies (straightening, joining the pieces, reading the numbers),
 //! plans and sections on the same sheet, elevations from plans and sections.
 
 pub mod classify;
 pub mod dxf;
+pub mod fit;
 pub mod model;
 pub mod pdf;
 
-pub use model::{Dimension, Drawing, Layer, Line, Text, P2};
+pub use model::{Conflict, Dimension, Drawing, Layer, Line, Report, Text, Unit, P2};
 
 /// What kind of file the bytes are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,14 +49,18 @@ pub fn sniff(bytes: &[u8]) -> Format {
 pub struct Options {
     /// Page of a PDF, from 1.
     pub page: usize,
-    /// Scale of the drawing (100 for 1:100). The result is in real
-    /// millimetres: paper millimetres times the scale.
-    pub scale: f64,
+    /// Scale of the drawing (100 for 1:100); `None`: found from the
+    /// dimension values. The result is in real millimetres.
+    pub scale: Option<f64>,
+    /// Unit of the dimension values; `None`: found from the values.
+    pub unit: Option<Unit>,
+    /// Stretch the drawing so that every dimension measures its value.
+    pub adjust: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { page: 1, scale: 1.0 }
+        Options { page: 1, scale: None, unit: None, adjust: true }
     }
 }
 
@@ -90,9 +96,7 @@ pub fn convert(bytes: &[u8], opt: &Options) -> Result<Drawing, Error> {
         Format::Pdf => {
             let raw = pdf::read_page(bytes, opt.page.max(1))?;
             let mut d = classify::classify(&raw);
-            if opt.scale > 0.0 && opt.scale != 1.0 {
-                d.scale(opt.scale);
-            }
+            fit::apply(&mut d, fit::FitOptions { scale: opt.scale.filter(|s| *s > 0.0), unit: opt.unit, adjust: opt.adjust });
             Ok(d)
         }
         f @ (Format::Png | Format::Jpeg | Format::Tiff) => Err(Error::ImageNotYet(f)),

@@ -16,10 +16,12 @@ pub enum Layer {
     Texts,
     /// Everything else (furniture, hatches, frames…).
     Other,
+    /// The values of the dimensions the drawing could not be made to match.
+    Check,
 }
 
 impl Layer {
-    pub const ALL: [Layer; 4] = [Layer::Walls, Layer::Dimensions, Layer::Texts, Layer::Other];
+    pub const ALL: [Layer; 5] = [Layer::Walls, Layer::Dimensions, Layer::Texts, Layer::Other, Layer::Check];
 
     /// The layer's name in the DXF.
     pub fn name(self) -> &'static str {
@@ -28,6 +30,7 @@ impl Layer {
             Layer::Dimensions => "QUOTE",
             Layer::Texts => "TESTI",
             Layer::Other => "ALTRO",
+            Layer::Check => "QUOTE_DA_VERIFICARE",
         }
     }
 
@@ -38,6 +41,7 @@ impl Layer {
             Layer::Dimensions => 3,
             Layer::Texts => 2,
             Layer::Other => 8,
+            Layer::Check => 1,
         }
     }
 }
@@ -69,6 +73,95 @@ pub struct Dimension {
     pub text: String,
     /// The text read as a number.
     pub value: f64,
+    /// Index of its text in [`Drawing::texts`].
+    pub label: usize,
+}
+
+/// The unit the dimension values are written in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unit {
+    Metres,
+    Centimetres,
+    Millimetres,
+}
+
+impl Unit {
+    /// Millimetres in one unit.
+    pub fn mm(self) -> f64 {
+        match self {
+            Unit::Metres => 1000.0,
+            Unit::Centimetres => 10.0,
+            Unit::Millimetres => 1.0,
+        }
+    }
+
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Unit::Metres => "m",
+            Unit::Centimetres => "cm",
+            Unit::Millimetres => "mm",
+        }
+    }
+
+    /// `m`, `cm`, `mm` (also the Italian words).
+    pub fn parse(s: &str) -> Option<Unit> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "m" | "metri" | "metres" | "meters" => Some(Unit::Metres),
+            "cm" | "centimetri" | "centimetres" | "centimeters" => Some(Unit::Centimetres),
+            "mm" | "millimetri" | "millimetres" | "millimeters" => Some(Unit::Millimetres),
+            _ => None,
+        }
+    }
+}
+
+/// A dimension whose value the drawing could not be made to match.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Conflict {
+    /// The text as written.
+    pub text: String,
+    /// What the value says, in mm.
+    pub expected: f64,
+    /// What the drawing measures after the adjustment, in mm.
+    pub obtained: f64,
+    /// Where it is (middle of the dimension line, in the result).
+    pub at: P2,
+    /// Left out of the adjustment: too far from the rest to be trusted (a
+    /// number read on the wrong line, or a part not drawn to scale).
+    pub excluded: bool,
+}
+
+/// How the drawing was brought to real size.
+#[derive(Debug, Clone, Default)]
+pub struct Report {
+    /// The scale used (100 for 1:100).
+    pub scale: f64,
+    /// The scale was found from the dimension values.
+    pub scale_found: bool,
+    /// The unit the values were read in.
+    pub unit: Option<Unit>,
+    /// Dimensions used to adjust the drawing.
+    pub fitted: usize,
+    /// The dimensions that do not match, after the adjustment.
+    pub conflicts: Vec<Conflict>,
+}
+
+impl Report {
+    /// One line for each conflict, for the user.
+    pub fn conflict_lines(&self) -> Vec<String> {
+        let unit = self.unit.unwrap_or(Unit::Millimetres);
+        let digits = match unit {
+            Unit::Metres => 2,
+            _ => 0,
+        };
+        let f = |mm: f64| format!("{:.*} {}", digits, mm / unit.mm(), unit.symbol());
+        self.conflicts
+            .iter()
+            .map(|c| {
+                let why = if c.excluded { "esclusa: contraddice le altre quote o la scala" } else { "le quote non tornano tra loro" };
+                format!("quota {}: nel disegno misura {} invece di {} ({why})", c.text, f(c.obtained), f(c.expected))
+            })
+            .collect()
+    }
 }
 
 /// The result of a conversion.
@@ -79,6 +172,7 @@ pub struct Drawing {
     pub dimensions: Vec<Dimension>,
     /// Notes for the user (what could not be read, and why).
     pub notes: Vec<String>,
+    pub report: Report,
 }
 
 impl Drawing {
@@ -100,12 +194,9 @@ impl Drawing {
         self.lines.iter().filter(|l| l.layer == layer).count()
     }
 
-    /// Multiplies every coordinate and height by `k`.
-    pub fn scale(&mut self, k: f64) {
-        let s = |p: &mut P2| {
-            p[0] *= k;
-            p[1] *= k;
-        };
+    /// Moves every point with `f`; text heights are multiplied by `k`.
+    pub fn transform(&mut self, f: impl Fn(P2) -> P2, k: f64) {
+        let s = |p: &mut P2| *p = f(*p);
         for l in &mut self.lines {
             s(&mut l.a);
             s(&mut l.b);

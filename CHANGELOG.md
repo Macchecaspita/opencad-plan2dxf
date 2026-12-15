@@ -1,5 +1,17 @@
 # Novità
 
+## [0.2.0]
+
+Il disegno a grandezza reale, seguendo i valori delle quote.
+
+- Scala e unità (m, cm, mm) ricavate dai valori delle quote; si possono anche indicare.
+- Il disegno viene adattato alle quote orizzontali e verticali con i minimi quadrati: esatto se le quote sono coerenti, altrimenti la differenza viene distribuita.
+- Le quote che non tornano finiscono sul layer QUOTE_DA_VERIFICARE e vengono elencate, con la misura che risulta dal disegno.
+- Quote in catena su una sola linea: ogni valore prende il suo tratto tra i trattini. La linea di quota disegnata oltre i trattini non falsa più la misura.
+- Riga di comando: `--unita`, `--solo-scala`; la scala, se non indicata, viene ricavata.
+- Pagina web: scala automatica, scelta dell'unità, «Adatta il disegno alle quote», quote da verificare cerchiate in rosso.
+- Plugin: scala ricavata dalle quote di predefinito (`P2D_SCALA AUTO`), quote da verificare elencate nella riga di comando.
+
 ## [0.1.0]
 
 Prima versione di test.

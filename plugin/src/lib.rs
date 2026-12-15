@@ -31,9 +31,9 @@ static MANIFEST: PluginManifest = PluginManifest {
     command_prefixes: &["P2D_"],
 };
 
-/// Scale of the drawings to import (100 = 1:100): the result is in real
-/// millimetres.
-static SCALE: Mutex<f64> = Mutex::new(100.0);
+/// Scale of the drawings to import (100 = 1:100); `None`: found from the
+/// dimension values. The result is in real millimetres.
+static SCALE: Mutex<Option<f64>> = Mutex::new(None);
 
 struct Plan2DxfPlugin;
 
@@ -57,18 +57,33 @@ impl BuiltinPlugin for Plan2DxfPlugin {
     }
 }
 
-fn scale() -> f64 {
+fn scale() -> Option<f64> {
     *SCALE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn describe(s: Option<f64>) -> String {
+    match s {
+        Some(s) => format!("1:{s}"),
+        None => "ricavata dalle quote".into(),
+    }
 }
 
 fn set_scale(host: &mut dyn HostApi, arg: &str) {
     let arg = arg.trim_start_matches("1:");
-    match arg.replace(',', ".").parse::<f64>() {
-        Ok(s) if s > 0.0 => {
+    let new = if arg.eq_ignore_ascii_case("auto") {
+        Some(None)
+    } else {
+        arg.replace(',', ".").parse::<f64>().ok().filter(|s| *s > 0.0).map(Some)
+    };
+    match new {
+        Some(s) => {
             *SCALE.lock().unwrap_or_else(|e| e.into_inner()) = s;
-            host.push_info(&format!("P2D_SCALA: i prossimi disegni saranno importati in scala 1:{s}."));
+            host.push_info(&format!("P2D_SCALA: i prossimi disegni saranno importati con scala {}.", describe(s)));
         }
-        _ => host.push_info(&format!("P2D_SCALA: scala attuale 1:{}. Scrivi per esempio «P2D_SCALA 50» per 1:50.", scale())),
+        None => host.push_info(&format!(
+            "P2D_SCALA: scala attuale {}. Scrivi per esempio «P2D_SCALA 50» per 1:50, oppure «P2D_SCALA AUTO» per ricavarla dalle quote.",
+            describe(scale())
+        )),
     }
 }
 
@@ -96,7 +111,7 @@ fn import(host: &mut dyn HostApi, path: &str) {
         }
     };
     let scale = scale();
-    let d = match convert(&bytes, &Options { page: 1, scale }) {
+    let d = match convert(&bytes, &Options { scale, ..Options::default() }) {
         Ok(d) => d,
         Err(e) => {
             host.push_error(&format!("P2D_IMPORTA: {e}."));
@@ -125,7 +140,7 @@ fn import(host: &mut dyn HostApi, path: &str) {
     host.end_undo_group();
     host.set_dirty();
     host.push_info(&format!(
-        "P2D_IMPORTA: scala 1:{scale}, unità millimetri. Linee: {} su MURI, {} su QUOTE, {} su ALTRO; testi {}, quote lette {}.",
+        "P2D_IMPORTA: unità millimetri. Linee: {} su MURI, {} su QUOTE, {} su ALTRO; testi {}, quote lette {}.",
         d.count(Layer::Walls),
         d.count(Layer::Dimensions),
         d.count(Layer::Other),
@@ -134,6 +149,9 @@ fn import(host: &mut dyn HostApi, path: &str) {
     ));
     for n in &d.notes {
         host.push_info(&format!("P2D_IMPORTA: {n}"));
+    }
+    for c in d.report.conflict_lines() {
+        host.push_info(&format!("P2D_IMPORTA: {c}"));
     }
 }
 

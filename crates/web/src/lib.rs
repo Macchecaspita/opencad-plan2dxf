@@ -2,7 +2,7 @@
 //! The engine for the web page. Everything runs in the browser: the file is
 //! never sent anywhere.
 
-use plan2dxf_core::{to_dxf, Drawing, Layer, Options};
+use plan2dxf_core::{to_dxf, Drawing, Layer, Options, Unit};
 use wasm_bindgen::prelude::*;
 
 /// The result of a conversion, for the page.
@@ -20,18 +20,20 @@ impl Result {
         self.dxf.clone()
     }
 
-    /// JSON for the preview: `{lines: [[x1,y1,x2,y2,layer]…], texts: [[x,y,h,angle,text,layer]…],
-    /// counts: {...}, dimensions, notes: [...]}`.
+    /// JSON for the preview: `{lines: [[x1,y1,x2,y2,layer]…],
+    /// texts: [[x,y,h,angle,text,layer]…], counts: {...}, dimensions,
+    /// notes: [...], report: {scale, found, unit, fitted, conflicts: [[x,y,text]…]}}`.
     #[wasm_bindgen(getter)]
     pub fn preview(&self) -> String {
         self.preview.clone()
     }
 }
 
-/// Converts page `page` (from 1) of the file at scale `scale`.
+/// Converts page `page` (from 1) of the file. `scale` 0 and `unit` "" are
+/// found from the dimension values; `adjust` fits the drawing to them.
 #[wasm_bindgen]
-pub fn convert(bytes: &[u8], page: usize, scale: f64) -> std::result::Result<Result, JsError> {
-    let opt = Options { page, scale };
+pub fn convert(bytes: &[u8], page: usize, scale: f64, unit: &str, adjust: bool) -> std::result::Result<Result, JsError> {
+    let opt = Options { page, scale: (scale > 0.0).then_some(scale), unit: Unit::parse(unit), adjust };
     let (dxf, d) = to_dxf(bytes, &opt).map_err(|e| JsError::new(&e.to_string()))?;
     Ok(Result { dxf, preview: preview_json(&d) })
 }
@@ -79,12 +81,28 @@ pub fn preview_json(d: &Drawing) -> String {
         .collect();
     let counts: Vec<String> = Layer::ALL.iter().map(|l| format!("{}:{}", esc(l.name()), d.count(*l))).collect();
     let notes: Vec<String> = d.notes.iter().map(|n| esc(n)).collect();
+    let r = &d.report;
+    let conflicts: Vec<String> = r
+        .conflicts
+        .iter()
+        .zip(r.conflict_lines())
+        .map(|(c, s)| format!("[{},{},{}]", num(c.at[0]), num(c.at[1]), esc(&s)))
+        .collect();
+    let report = format!(
+        "{{\"scale\":{},\"found\":{},\"unit\":{},\"fitted\":{},\"conflicts\":[{}]}}",
+        num(r.scale),
+        r.scale_found,
+        esc(r.unit.map_or("", |u| u.symbol())),
+        r.fitted,
+        conflicts.join(",")
+    );
     format!(
-        "{{\"lines\":[{}],\"texts\":[{}],\"counts\":{{{}}},\"dimensions\":{},\"notes\":[{}]}}",
+        "{{\"lines\":[{}],\"texts\":[{}],\"counts\":{{{}}},\"dimensions\":{},\"notes\":[{}],\"report\":{}}}",
         lines.join(","),
         texts.join(","),
         counts.join(","),
         d.dimensions.len(),
-        notes.join(",")
+        notes.join(","),
+        report
     )
 }

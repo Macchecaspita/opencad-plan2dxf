@@ -340,21 +340,21 @@ dependencies = [
 
 [[package]]
 name = "plan2dxf"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "plan2dxf-core",
 ]
 
 [[package]]
 name = "plan2dxf-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "lopdf",
 ]
 
 [[package]]
 name = "plan2dxf-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "lopdf",
  "plan2dxf-core",
