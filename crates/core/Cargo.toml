@@ -11,6 +11,10 @@ publish = false
 [dependencies]
 # Pure Rust, so the engine also builds for the browser (WebAssembly).
 lopdf = { version = "0.48", default-features = false }
+# Scans and photos: decoders in pure Rust (they build for the browser too).
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tiff"] }
+# Black and white scans inside PDFs (CCITT fax G3/G4).
+fax = "0.3"
 
 [dev-dependencies]
 lopdf = { version = "0.48", default-features = false }

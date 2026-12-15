@@ -16,6 +16,7 @@ pub mod dxf;
 pub mod fit;
 pub mod model;
 pub mod pdf;
+pub mod scan;
 
 pub use model::{Conflict, Dimension, Drawing, Layer, Line, Report, Text, Unit, P2};
 
@@ -56,19 +57,22 @@ pub struct Options {
     pub unit: Option<Unit>,
     /// Stretch the drawing so that every dimension measures its value.
     pub adjust: bool,
+    /// Resolution of a scan, in pixels per inch; `None`: as written in the
+    /// file (300 if it does not say).
+    pub dpi: Option<f64>,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { page: 1, scale: None, unit: None, adjust: true }
+        Options { page: 1, scale: None, unit: None, adjust: true, dpi: None }
     }
 }
 
 #[derive(Debug)]
 pub enum Error {
     Pdf(pdf::PdfError),
-    /// Images are not read yet.
-    ImageNotYet(Format),
+    /// The picture could not be decoded.
+    Image(String),
     UnknownFormat,
 }
 
@@ -76,7 +80,7 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Error::Pdf(e) => e.fmt(f),
-            Error::ImageNotYet(_) => write!(f, "la lettura delle immagini (JPG, PNG, TIFF) arriverà in una prossima versione: per ora si leggono i PDF vettoriali"),
+            Error::Image(e) => write!(f, "immagine non leggibile: {e}"),
             Error::UnknownFormat => write!(f, "formato del file non riconosciuto: servono PDF, JPG, PNG o TIFF"),
         }
     }
@@ -94,14 +98,50 @@ impl From<pdf::PdfError> for Error {
 pub fn convert(bytes: &[u8], opt: &Options) -> Result<Drawing, Error> {
     match sniff(bytes) {
         Format::Pdf => {
-            let raw = pdf::read_page(bytes, opt.page.max(1))?;
+            let mut raw = pdf::read_page(bytes, opt.page.max(1))?;
+            // A page with no drawing but a picture: a scan.
+            if raw.strokes.is_empty() && raw.fills.is_empty() {
+                if let Some((g, dpi)) = raw.scan.take() {
+                    return Ok(from_scan(&g, opt.dpi.unwrap_or(dpi), true, opt));
+                }
+            }
             let mut d = classify::classify(&raw);
-            fit::apply(&mut d, fit::FitOptions { scale: opt.scale.filter(|s| *s > 0.0), unit: opt.unit, adjust: opt.adjust });
+            if let (true, Some(e)) = (raw.strokes.is_empty(), &raw.scan_error) {
+                d.notes.push(format!("La pagina è una scansione, ma l'immagine non si legge: {e}."));
+            }
+            fit::apply(&mut d, fit_options(opt));
             Ok(d)
         }
-        f @ (Format::Png | Format::Jpeg | Format::Tiff) => Err(Error::ImageNotYet(f)),
+        Format::Png | Format::Jpeg | Format::Tiff => {
+            let (g, dpi) = scan::decode(bytes).map_err(Error::Image)?;
+            let known = opt.dpi.or(dpi);
+            Ok(from_scan(&g, known.unwrap_or(scan::DEFAULT_DPI), known.is_some(), opt))
+        }
         Format::Unknown => Err(Error::UnknownFormat),
     }
+}
+
+fn fit_options(opt: &Options) -> fit::FitOptions {
+    fit::FitOptions { scale: opt.scale.filter(|s| *s > 0.0), unit: opt.unit, adjust: opt.adjust }
+}
+
+/// A scanned sheet: straightened, turned into lines, classified.
+fn from_scan(g: &scan::Gray, dpi: f64, dpi_known: bool, opt: &Options) -> Drawing {
+    let (raw, angle) = scan::vectorize(g, dpi);
+    let mut d = classify::classify(&raw);
+    // The notes for vector PDFs do not apply to a scan.
+    d.notes.clear();
+    let mut notes = vec![format!("Scansione {}×{} pixel a {dpi:.0} dpi{}.", g.w, g.h, if dpi_known { "" } else { " (non indicati nel file: presunti)" })];
+    if angle != 0.0 {
+        notes.push(format!("Foglio raddrizzato di {:.2}°.", -angle));
+    }
+    notes.push("Dalle scansioni si leggono per ora le linee orizzontali e verticali; le quote non ancora (lettura dei numeri in arrivo).".into());
+    fit::apply(&mut d, fit_options(opt));
+    if opt.scale.is_some() && !dpi_known {
+        notes.push("Con la risoluzione presunta la scala può non tornare: indica i dpi della scansione.".into());
+    }
+    d.notes.splice(0..0, notes);
+    d
 }
 
 /// Reads the file and returns the DXF text.

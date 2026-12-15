@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! `plan2dxf disegno.pdf [-o disegno.dxf] [--pagina N] [--scala 100] [--unita m] [--solo-scala]`
+//! `plan2dxf disegno.pdf [-o disegno.dxf] [--pagina N] [--scala 100] [--unita m] [--solo-scala] [--dpi 300]`
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -10,9 +10,9 @@ const HELP: &str = "\
 Plan2DXF — dal disegno architettonico al DXF, con muri e quote sui loro layer.
 
 Uso:
-  plan2dxf <file> [-o <uscita.dxf>] [--pagina N] [--scala S] [--unita U] [--solo-scala]
+  plan2dxf <file> [-o <uscita.dxf>] [--pagina N] [--scala S] [--unita U] [--solo-scala] [--dpi D]
 
-  <file>          PDF vettoriale (le scansioni arriveranno in una prossima versione)
+  <file>          PDF vettoriale, PDF scansionato, JPG, PNG o TIFF
   -o, --output    file DXF da scrivere (predefinito: stesso nome, estensione .dxf)
   -p, --pagina    pagina del PDF, da 1 (predefinita: 1)
   -s, --scala     scala del disegno, per esempio 100 per 1:100
@@ -20,6 +20,8 @@ Uso:
   -u, --unita     unità dei valori delle quote: m, cm o mm
                   (predefinita: ricavata dai valori)
   --solo-scala    porta il disegno in scala senza adattarlo alle quote
+  --dpi           risoluzione della scansione (predefinita: quella scritta nel
+                  file, altrimenti 300)
 
 Il DXF è in millimetri reali. Le quote che il disegno non riesce a rispettare
 finiscono sul layer QUOTE_DA_VERIFICARE e vengono elencate qui.
@@ -54,6 +56,10 @@ fn main() -> ExitCode {
                 None => return fail("--unita vuole m, cm o mm"),
             },
             "--solo-scala" | "--scale-only" => opt.adjust = false,
+            "--dpi" => match args.next().and_then(|v| v.replace(',', ".").parse::<f64>().ok()) {
+                Some(d) if d > 0.0 => opt.dpi = Some(d),
+                _ => return fail("--dpi vuole un numero maggiore di zero"),
+            },
             _ if a.starts_with('-') => return fail(&format!("opzione sconosciuta: {a}")),
             _ => input = Some(PathBuf::from(a)),
         }

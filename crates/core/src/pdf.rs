@@ -12,6 +12,7 @@ use lopdf::content::Content;
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
 use crate::model::P2;
+use crate::scan::Gray;
 
 /// Millimetres in a PDF point.
 pub const MM_PER_PT: f64 = 25.4 / 72.0;
@@ -47,6 +48,11 @@ pub struct Raw {
     pub texts: Vec<RawText>,
     /// Images drawn on the page.
     pub images: usize,
+    /// The largest image of the page, turned as it is shown and with its
+    /// resolution (pixels per inch on the paper): the scan, if the page is one.
+    pub scan: Option<(Gray, f64)>,
+    /// Why the largest image could not be read, if it could not.
+    pub scan_error: Option<String>,
     /// Page size in mm.
     pub size: P2,
 }
@@ -81,7 +87,7 @@ pub fn read_page(bytes: &[u8], page: usize) -> Result<Raw, PdfError> {
     let Some(&id) = pages.get(&(page as u32)) else {
         return Err(PdfError::NoPage { page, pages: pages.len() });
     };
-    let mut r = Reader { doc: &doc, out: Raw::default(), fonts: HashMap::new() };
+    let mut r = Reader { doc: &doc, out: Raw::default(), fonts: HashMap::new(), largest: 0.0 };
     let page_dict = doc.get_dictionary(id).map_err(|e| PdfError::Unreadable(e.to_string()))?;
     let media = inherited(&doc, page_dict, b"MediaBox").and_then(|o| rect(&doc, o)).unwrap_or([0.0, 0.0, 595.0, 842.0]);
     let rotate = inherited(&doc, page_dict, b"Rotate").and_then(num).unwrap_or(0.0).rem_euclid(360.0);
@@ -330,6 +336,8 @@ struct Reader<'a> {
     doc: &'a Document,
     out: Raw,
     fonts: HashMap<ObjectId, Font>,
+    /// Area (mm²) of the largest image read so far.
+    largest: f64,
 }
 
 /// Is a colour given by these operands white?
@@ -542,7 +550,24 @@ impl Reader<'_> {
                                 self.run(&data, &res, mul(m, st.ctm), depth + 1);
                             }
                         }
-                        Ok(Object::Name(t)) if t == b"Image" => self.out.images += 1,
+                        Ok(Object::Name(t)) if t == b"Image" => {
+                            self.out.images += 1;
+                            let m = st.ctm;
+                            let area = (m[0] * m[3] - m[1] * m[2]).abs();
+                            if area > self.largest {
+                                self.largest = area;
+                                match image_gray(doc, s) {
+                                    Ok(g) => {
+                                        self.out.scan = Some(place(&g, m));
+                                        self.out.scan_error = None;
+                                    }
+                                    Err(e) => {
+                                        self.out.scan = None;
+                                        self.out.scan_error = Some(e);
+                                    }
+                                }
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -551,6 +576,141 @@ impl Reader<'_> {
             }
         }
     }
+}
+
+// ── Images (scanned pages) ──────────────────────────────────────────────────
+
+fn filters(doc: &Document, d: &Dictionary) -> Vec<Vec<u8>> {
+    match d.get(b"Filter").map(|o| deref(doc, o)) {
+        Ok(Object::Name(n)) => vec![n.clone()],
+        Ok(Object::Array(a)) => a.iter().filter_map(|o| if let Object::Name(n) = deref(doc, o) { Some(n.clone()) } else { None }).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn int(doc: &Document, d: &Dictionary, key: &[u8]) -> Option<i64> {
+    d.get(key).ok().and_then(|o| num(deref(doc, o))).map(|v| v as i64)
+}
+
+/// The pixels of an image XObject, in grey.
+fn image_gray(doc: &Document, s: &lopdf::Stream) -> Result<Gray, String> {
+    let d = &s.dict;
+    let w = int(doc, d, b"Width").unwrap_or(0).max(0) as usize;
+    let h = int(doc, d, b"Height").unwrap_or(0).max(0) as usize;
+    if w == 0 || h == 0 {
+        return Err("immagine senza dimensioni".into());
+    }
+    let f = filters(doc, d);
+    let last = f.last().map(|n| n.as_slice());
+    let params = d.get(b"DecodeParms").ok().map(|o| deref(doc, o)).and_then(|o| match o {
+        Object::Dictionary(p) => Some(p.clone()),
+        Object::Array(a) => a.last().and_then(|x| dict(doc, x)).cloned(),
+        _ => None,
+    });
+    // Decode [1 0]: the samples are the other way round.
+    let inverted = matches!(d.get(b"Decode").map(|o| deref(doc, o)), Ok(Object::Array(a)) if a.first().and_then(num) == Some(1.0));
+    let mask = matches!(d.get(b"ImageMask").map(|o| deref(doc, o)), Ok(Object::Boolean(true)));
+    match last {
+        Some(b"DCTDecode") if f.len() == 1 => {
+            let img = image::load_from_memory_with_format(&s.content, image::ImageFormat::Jpeg).map_err(|e| e.to_string())?;
+            let g = img.into_luma8();
+            let mut px = g.into_raw();
+            if inverted {
+                px.iter_mut().for_each(|v| *v = 255 - *v);
+            }
+            Ok(Gray { w, h, px })
+        }
+        Some(b"CCITTFaxDecode") if f.len() == 1 => {
+            let p = params.unwrap_or_default();
+            let k = int(doc, &p, b"K").unwrap_or(0);
+            let cols = int(doc, &p, b"Columns").unwrap_or(1728).max(1) as u32;
+            let mut px = Vec::with_capacity(w * h);
+            let mut line = |t: &[u32]| {
+                px.extend(fax::decoder::pels(t, cols).take(w).map(|c| if matches!(c, fax::Color::Black) { 0u8 } else { 255u8 }));
+            };
+            let ok = if k < 0 {
+                fax::decoder::decode_g4(s.content.iter().copied(), cols, Some(h as u32), &mut line)
+            } else {
+                fax::decoder::decode_g3(s.content.iter().copied(), &mut line)
+            };
+            if ok.is_none() && px.is_empty() {
+                return Err("immagine fax (CCITT) non leggibile".into());
+            }
+            px.resize(w * h, 255);
+            if inverted {
+                px.iter_mut().for_each(|v| *v = 255 - *v);
+            }
+            Ok(Gray { w, h, px })
+        }
+        Some(b"JBIG2Decode") => Err("immagine JBIG2: formato non ancora supportato".into()),
+        Some(b"JPXDecode") => Err("immagine JPEG 2000: formato non ancora supportato".into()),
+        _ => {
+            let data = s.decompressed_content().unwrap_or_else(|_| s.content.clone());
+            let bpc = if mask { 1 } else { int(doc, d, b"BitsPerComponent").unwrap_or(8) as usize };
+            if !matches!(bpc, 1 | 8) {
+                return Err(format!("immagine a {bpc} bit per componente: non ancora supportata"));
+            }
+            // Components: whatever makes the rows fill the data.
+            let n = [1usize, 3, 4].into_iter().find(|&n| (w * n * bpc).div_ceil(8) * h <= data.len() && (w * n * bpc).div_ceil(8) * h * 2 > data.len()).ok_or("immagine con dati incompleti")?;
+            let row = (w * n * bpc).div_ceil(8);
+            let mut px = vec![255u8; w * h];
+            for y in 0..h {
+                let r = &data[y * row..(y + 1) * row];
+                for x in 0..w {
+                    px[y * w + x] = if bpc == 1 {
+                        let bit = (r[x / 8] >> (7 - x % 8)) & 1;
+                        // Grey: 1 is white. Image mask: 0 paints.
+                        if bit == 1 { 255 } else { 0 }
+                    } else {
+                        match n {
+                            1 => r[x],
+                            3 => ((r[3 * x] as u32 * 30 + r[3 * x + 1] as u32 * 59 + r[3 * x + 2] as u32 * 11) / 100) as u8,
+                            _ => {
+                                let (c, m, yy, kk) = (r[4 * x] as u32, r[4 * x + 1] as u32, r[4 * x + 2] as u32, r[4 * x + 3] as u32);
+                                (255 - ((c * 30 + m * 59 + yy * 11) / 100 + kk).min(255)) as u8
+                            }
+                        }
+                    };
+                }
+            }
+            if inverted {
+                px.iter_mut().for_each(|v| *v = 255 - *v);
+            }
+            Ok(Gray { w, h, px })
+        }
+    }
+}
+
+/// The image as it is shown on the page (turned or mirrored by its matrix
+/// `m`, in mm), and its resolution in pixels per inch.
+fn place(g: &Gray, m: M) -> (Gray, f64) {
+    let uw = (m[0] * m[0] + m[1] * m[1]).sqrt();
+    let dpi = g.w as f64 / (uw / 25.4);
+    // Upright and not mirrored: as it is.
+    if m[1].abs() < 1e-9 && m[2].abs() < 1e-9 && m[0] > 0.0 && m[3] > 0.0 {
+        return (g.clone(), dpi);
+    }
+    let corners = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]].map(|[u, v]| apply(m, [u, v]));
+    let (x0, x1) = corners.iter().fold((f64::MAX, f64::MIN), |a, c| (a.0.min(c[0]), a.1.max(c[0])));
+    let (y0, y1) = corners.iter().fold((f64::MAX, f64::MIN), |a, c| (a.0.min(c[1]), a.1.max(c[1])));
+    // Pixels per mm, as along the image's own width.
+    let k = g.w as f64 / uw;
+    let (w, h) = (((x1 - x0) * k).round().max(1.0) as usize, ((y1 - y0) * k).round().max(1.0) as usize);
+    let det = m[0] * m[3] - m[1] * m[2];
+    let mut px = vec![255u8; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let p = [x0 + (x as f64 + 0.5) / k - m[4], y1 - (y as f64 + 0.5) / k - m[5]];
+            // (u, v) with u·(m0, m1) + v·(m2, m3) = p.
+            let u = (p[0] * m[3] - p[1] * m[2]) / det;
+            let v = (m[0] * p[1] - m[1] * p[0]) / det;
+            if (0.0..1.0).contains(&u) && (0.0..1.0).contains(&v) {
+                let (i, j) = ((u * g.w as f64) as usize, ((1.0 - v) * g.h as f64) as usize);
+                px[y * w + x] = g.px[j.min(g.h - 1) * g.w + i.min(g.w - 1)];
+            }
+        }
+    }
+    (Gray { w, h, px }, dpi)
 }
 
 #[cfg(test)]

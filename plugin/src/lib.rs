@@ -23,7 +23,7 @@ static MANIFEST: PluginManifest = PluginManifest {
     id: PLUGIN_ID,
     name: "Plan2DXF",
     version: env!("CARGO_PKG_VERSION"),
-    description: "Imports an architectural drawing (vector PDF) with walls and dimensions on their own layers. \
+    description: "Imports an architectural drawing (vector PDF or scan) with walls and dimensions on their own layers. \
                   The same engine also works without Open CAD Studio, in the browser and from the command line.",
     api_version: ApiVersion::CURRENT,
     ribbon_order: 62,

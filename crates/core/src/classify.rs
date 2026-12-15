@@ -267,6 +267,7 @@ mod tests {
             ],
             images: 0,
             size: [420.0, 297.0],
+            ..Raw::default()
         };
         let d = classify(&raw);
         assert_eq!(d.count(Layer::Walls), 2);

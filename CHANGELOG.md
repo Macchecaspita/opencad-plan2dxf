@@ -1,5 +1,16 @@
 # Novità
 
+## [0.3.0]
+
+Scansioni e fotocopie.
+
+- Si aprono JPG, PNG, TIFF e PDF scansionati (immagini JPEG, compresse o fax CCITT bianco e nero, anche ruotate sulla pagina).
+- Inchiostro distinto dalla carta in base alla carta intorno: le fotocopie con ombre o più grigie da un lato si leggono.
+- Foglio raddrizzato automaticamente (fino a ±15°).
+- Linee orizzontali e verticali con il loro spessore; tratti spessi (sezioni campite) sul layer MURI. I gradini lungo i bordi raddrizzati non diventano linee.
+- Risoluzione letta dal file (PNG, JPEG, TIFF, posizione nel PDF), oppure `--dpi` e il campo «Scansione a … dpi» nella pagina web.
+- Le quote delle scansioni non si leggono ancora: la scala va indicata.
+
 ## [0.2.0]
 
 Il disegno a grandezza reale, seguendo i valori delle quote.

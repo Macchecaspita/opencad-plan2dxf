@@ -17,7 +17,7 @@
   <section class="controls">
     <label class="drop" id="drop">
       <input type="file" id="file" accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff">
-      <span id="dropText">Trascina qui un PDF, oppure fai clic per sceglierlo</span>
+      <span id="dropText">Trascina qui un PDF o una scansione (JPG, PNG, TIFF), oppure fai clic per sceglierlo</span>
     </label>
     <div class="row">
       <label>Pagina <select id="page" disabled><option>1</option></select></label>
@@ -25,6 +25,9 @@
       <label>Quote in <select id="unit">
         <option value="">auto</option><option value="m">m</option><option value="cm">cm</option><option value="mm">mm</option>
       </select></label>
+    </div>
+    <div class="row">
+      <label>Scansione a <input id="dpi" type="number" min="30" step="any" placeholder="auto"> dpi</label>
     </div>
     <div class="row">
       <label class="check"><input id="adjust" type="checkbox" checked> Adatta il disegno alle quote</label>

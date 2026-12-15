@@ -1,9 +1,9 @@
 [package]
 name = "opencad-plan2dxf-plugin"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 authors = ["Macchecaspita"]
-description = "Plan2DXF for Open CAD Studio: imports an architectural drawing (vector PDF) with walls and dimensions on their own layers."
+description = "Plan2DXF for Open CAD Studio: imports an architectural drawing (vector PDF or scan) with walls and dimensions on their own layers."
 license = "GPL-3.0-only"
 publish = false
 repository = "https://github.com/Macchecaspita/opencad-plan2dxf"

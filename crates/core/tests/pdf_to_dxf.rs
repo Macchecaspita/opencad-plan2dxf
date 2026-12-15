@@ -125,10 +125,10 @@ fn the_scale_comes_from_the_values() {
 }
 
 #[test]
-fn images_are_not_read_yet() {
+fn a_broken_image_is_an_error() {
     let png = b"\x89PNG\r\n\x1a\n0000";
     let e = to_dxf(png, &Options::default()).unwrap_err();
-    assert!(e.to_string().contains("prossima versione"));
+    assert!(e.to_string().contains("immagine non leggibile"), "{e}");
 }
 
 /// A dimension: line from `a` to `b` (horizontal or vertical), ticks and

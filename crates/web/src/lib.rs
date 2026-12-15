@@ -31,9 +31,10 @@ impl Result {
 
 /// Converts page `page` (from 1) of the file. `scale` 0 and `unit` "" are
 /// found from the dimension values; `adjust` fits the drawing to them.
+/// `dpi` 0: the resolution written in a scan (300 if it does not say).
 #[wasm_bindgen]
-pub fn convert(bytes: &[u8], page: usize, scale: f64, unit: &str, adjust: bool) -> std::result::Result<Result, JsError> {
-    let opt = Options { page, scale: (scale > 0.0).then_some(scale), unit: Unit::parse(unit), adjust };
+pub fn convert(bytes: &[u8], page: usize, scale: f64, unit: &str, adjust: bool, dpi: f64) -> std::result::Result<Result, JsError> {
+    let opt = Options { page, scale: (scale > 0.0).then_some(scale), unit: Unit::parse(unit), adjust, dpi: (dpi > 0.0).then_some(dpi) };
     let (dxf, d) = to_dxf(bytes, &opt).map_err(|e| JsError::new(&e.to_string()))?;
     Ok(Result { dxf, preview: preview_json(&d) })
 }

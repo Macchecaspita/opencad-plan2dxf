@@ -25,6 +25,9 @@ async function load(file) {
   fileName = file.name.replace(/\.[^.]+$/, "");
   bytes = new Uint8Array(await file.arrayBuffer());
   $("dropText").textContent = file.name;
+  status("Conversione in corso…");
+  // Let the page show the message before the engine takes the thread.
+  await new Promise((r) => setTimeout(r, 30));
   const n = pages(bytes);
   $("page").innerHTML = "";
   for (let i = 1; i <= Math.max(n, 1); i++) $("page").append(new Option(String(i), String(i)));
@@ -37,7 +40,8 @@ function run() {
   if (!bytes) return;
   const scale = parseFloat(String($("scale").value).replace(",", ".")) || 0;
   try {
-    result = convert(bytes, parseInt($("page").value, 10) || 1, scale, $("unit").value, $("adjust").checked);
+    const dpi = parseFloat(String($("dpi").value).replace(",", ".")) || 0;
+    result = convert(bytes, parseInt($("page").value, 10) || 1, scale, $("unit").value, $("adjust").checked, dpi);
   } catch (e) {
     result = null;
     $("download").disabled = true;
@@ -158,6 +162,7 @@ async function main() {
   $("page").addEventListener("change", run);
   $("scale").addEventListener("change", run);
   $("unit").addEventListener("change", run);
+  $("dpi").addEventListener("change", run);
   $("adjust").addEventListener("change", run);
   $("download").addEventListener("click", () => {
     if (!result) return;
