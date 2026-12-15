@@ -69,12 +69,25 @@ fn num(x: f64) -> String {
     if x.is_finite() { format!("{x:.3}") } else { "0".into() }
 }
 
+fn hex(c: plan2dxf_core::Rgb) -> String {
+    format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
+}
+
 pub fn preview_json(d: &Drawing) -> String {
     let lines: Vec<String> = d
         .lines
         .iter()
-        .map(|l| format!("[{},{},{},{},{}]", num(l.a[0]), num(l.a[1]), num(l.b[0]), num(l.b[1]), esc(l.layer.name())))
+        .map(|l| format!("[{},{},{},{},{},{},{}]", num(l.a[0]), num(l.a[1]), num(l.b[0]), num(l.b[1]), esc(l.layer.name()), esc(&hex(l.color)), num(l.width)))
         .collect();
+    let hatches: Vec<String> = d
+        .hatches
+        .iter()
+        .map(|h| {
+            let rings: Vec<String> = h.rings.iter().map(|r| format!("[{}]", r.iter().map(|p| format!("{},{}", num(p[0]), num(p[1]))).collect::<Vec<_>>().join(","))).collect();
+            format!("[[{}],{},{}]", rings.join(","), esc(&hex(h.color)), esc(h.layer.name()))
+        })
+        .collect();
+    let hatch_counts: Vec<String> = Layer::ALL.iter().map(|l| format!("{}:{}", esc(l.name()), d.hatch_count(*l))).collect();
     let texts: Vec<String> = d
         .texts
         .iter()
@@ -98,10 +111,12 @@ pub fn preview_json(d: &Drawing) -> String {
         conflicts.join(",")
     );
     format!(
-        "{{\"lines\":[{}],\"texts\":[{}],\"counts\":{{{}}},\"dimensions\":{},\"notes\":[{}],\"report\":{}}}",
+        "{{\"lines\":[{}],\"hatches\":[{}],\"texts\":[{}],\"counts\":{{{}}},\"hatchCounts\":{{{}}},\"dimensions\":{},\"notes\":[{}],\"report\":{}}}",
         lines.join(","),
+        hatches.join(","),
         texts.join(","),
         counts.join(","),
+        hatch_counts.join(","),
         d.dimensions.len(),
         notes.join(","),
         report

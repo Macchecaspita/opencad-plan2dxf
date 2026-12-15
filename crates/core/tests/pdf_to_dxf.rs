@@ -188,3 +188,55 @@ fn a_room_drawn_by_eye_takes_its_measures_and_the_disagreement_is_reported() {
     assert!(!d.report.conflicts.is_empty());
     assert!(dxf.contains("QUOTE_DA_VERIFICARE"));
 }
+
+/// An elevation: a coloured wall (fill), a roof with a pattern of short
+/// strokes, the outline with a heavy red pen.
+fn elevation_pdf() -> Vec<u8> {
+    let mut ops = vec![
+        // Plaster, yellow: a 60 × 30 mm area with a window (a hole, even-odd).
+        op("rg", vec![0.996.into(), 0.91.into(), 0.65.into()]),
+        op("re", vec![r(20.0), r(20.0), r(60.0), r(30.0)]),
+        op("re", vec![r(30.0), r(30.0), r(10.0), r(10.0)]),
+        op("f*", vec![]),
+        // Outline: red, 0.5 mm.
+        op("RG", vec![0.84.into(), 0.into(), 0.into()]),
+        op("w", vec![r(0.5)]),
+        op("re", vec![r(20.0), r(20.0), r(60.0), r(30.0)]),
+        op("S", vec![]),
+        // Roof tiles: rows of 1 mm strokes, 0.18 mm black.
+        op("RG", vec![0.into(), 0.into(), 0.into()]),
+        op("w", vec![r(0.18)]),
+    ];
+    for row in 0..8 {
+        for col in 0..30 {
+            let (x, y) = (20.0 + col as f64 * 2.0, 52.0 + row as f64 * 1.5);
+            ops.push(op("m", vec![r(x), r(y)]));
+            ops.push(op("l", vec![r(x), r(y + 1.0)]));
+        }
+    }
+    ops.push(op("S", vec![]));
+    page_pdf(ops)
+}
+
+#[test]
+fn colours_widths_and_hatches_come_through() {
+    let pdf = elevation_pdf();
+    std::fs::write(std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("prospetto.pdf"), &pdf).unwrap();
+    let opt = Options { adjust: false, ..Options::default() };
+    let d = plan2dxf_core::convert(&pdf, &opt).unwrap();
+    // The plaster is a hatch, with its colour and its window.
+    assert_eq!(d.hatch_count(Layer::Hatches), 1);
+    let h = &d.hatches[0];
+    assert_eq!(h.color, [254, 232, 166]);
+    assert_eq!(h.rings.len(), 2);
+    // The roof tiles are a pattern.
+    assert_eq!(d.count(Layer::Hatches), 240);
+    // The outline keeps its pen.
+    let outline: Vec<_> = d.lines.iter().filter(|l| l.color == [214, 0, 0]).collect();
+    assert_eq!(outline.len(), 4);
+    assert!(outline.iter().all(|l| (l.width - 0.5).abs() < 1e-6));
+    assert!(d.notes.iter().any(|n| n.contains("1 campiture colorate e 240 linee")), "{:?}", d.notes);
+    let dxf = plan2dxf_core::dxf::write(&d);
+    assert!(dxf.contains("AcDbHatch"));
+    std::fs::write(std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("prospetto.dxf"), dxf).unwrap();
+}

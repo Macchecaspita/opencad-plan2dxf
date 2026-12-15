@@ -1,5 +1,16 @@
 # Novità
 
+## [0.4.0]
+
+Spessori, colori e retini.
+
+- Ogni linea conserva lo spessore della sua penna (arrotondato agli spessori standard dei CAD) e il suo colore.
+- Nuovo layer **RETINI**: le campiture colorate diventano retini pieni (HATCH) con il loro colore e i loro fori; i motivi a tratteggio (tegole, mattoni, puntinati…) vanno su RETINI come linee.
+- Le campiture nere o grigie restano sezioni di muro, su MURI, ora anche come retino pieno.
+- Il DXF passa dalla versione R12 alla R2000 (AC1015), necessaria per spessori, colori RGB e retini; viene verificato rileggendolo con la libreria DXF usata da Open CAD Studio.
+- Pagina web: anteprima con i colori e gli spessori del disegno, oppure con i colori dei layer.
+- Plugin: linee con spessore e colore, retini pieni sul layer RETINI.
+
 ## [0.3.0]
 
 Scansioni e fotocopie.

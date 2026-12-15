@@ -81,12 +81,15 @@ fn main() -> ExitCode {
         return fail(&format!("{}: {e}", output.display()));
     }
     println!(
-        "{} → {}\n  linee: {} su MURI, {} su QUOTE, {} su ALTRO\n  testi: {}, quote lette: {}",
+        "{} → {}\n  linee: {} su MURI, {} su QUOTE, {} su RETINI, {} su ALTRO\n  campiture: {} su RETINI, {} su MURI\n  testi: {}, quote lette: {}",
         input.display(),
         output.display(),
         d.count(Layer::Walls),
         d.count(Layer::Dimensions),
+        d.count(Layer::Hatches),
         d.count(Layer::Other),
+        d.hatch_count(Layer::Hatches),
+        d.hatch_count(Layer::Walls),
         d.texts.len(),
         d.dimensions.len()
     );

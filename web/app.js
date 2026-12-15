@@ -7,6 +7,7 @@ const LAYERS = {
   QUOTE: { color: "#2e8b3d", width: 1, label: "Quote" },
   TESTI: { color: "#b8860b", width: 1, label: "Testi" },
   ALTRO: { color: "#a8a7a2", width: 1, label: "Altro" },
+  RETINI: { color: "#d4a017", width: 1, label: "Retini" },
   QUOTE_DA_VERIFICARE: { color: "#c0392b", width: 1, label: "Quote da verificare" },
 };
 const visible = Object.fromEntries(Object.keys(LAYERS).map((k) => [k, true]));
@@ -53,7 +54,8 @@ function run() {
   }
   const p = JSON.parse(result.preview);
   status(
-    `Linee: ${p.counts.MURI} muri, ${p.counts.QUOTE} quote, ${p.counts.ALTRO} altro\n` +
+    `Linee: ${p.counts.MURI} muri, ${p.counts.QUOTE} quote, ${p.counts.RETINI} retini, ${p.counts.ALTRO} altro\n` +
+    `Campiture: ${p.hatchCounts.RETINI} retini colorati, ${p.hatchCounts.MURI} sezioni di muro\n` +
       `Testi: ${p.texts.length} · quote lette: ${p.dimensions}`
   );
   $("notes").innerHTML = "";
@@ -87,14 +89,51 @@ function draw(p) {
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
   const grow = (x, y) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); };
   for (const l of p.lines) { grow(l[0], l[1]); grow(l[2], l[3]); }
+  for (const h of p.hatches) for (const r of h[0]) for (let i = 0; i < r.length; i += 2) grow(r[i], r[i + 1]);
   for (const t of p.texts) grow(t[0], t[1]);
   const pad = 20 * dpr;
   const k = Math.min((c.width - 2 * pad) / (x1 - x0 || 1), (c.height - 2 * pad) / (y1 - y0 || 1));
   const X = (x) => pad + (x - x0) * k;
   const Y = (y) => c.height - pad - (y - y0) * k;
-  for (const name of ["ALTRO", "QUOTE", "MURI"]) {
-    if (!LAYERS[name]) continue;
+  const own = $("own-colours").checked;
+  // Fills first, under the lines.
+  for (const h of p.hatches) {
+    if (!visible[h[2]]) continue;
+    g.fillStyle = own ? h[1] : LAYERS[h[2]].color;
+    if (!own) g.globalAlpha = 0.35;
+    g.beginPath();
+    for (const r of h[0]) {
+      g.moveTo(X(r[0]), Y(r[1]));
+      for (let i = 2; i < r.length; i += 2) g.lineTo(X(r[i]), Y(r[i + 1]));
+      g.closePath();
+    }
+    g.fill("evenodd");
+    g.globalAlpha = 1;
+  }
+  for (const name of ["RETINI", "ALTRO", "QUOTE", "MURI"]) {
     if (!visible[name]) continue;
+    if (own) {
+      // Each pen with its colour and width (width on the paper, at least a pixel).
+      const pens = new Map();
+      for (const l of p.lines) {
+        if (l[4] !== name) continue;
+        const key = l[5] + " " + l[6];
+        if (!pens.has(key)) pens.set(key, []);
+        pens.get(key).push(l);
+      }
+      for (const [key, ls] of pens) {
+        const [colour, width] = key.split(" ");
+        g.strokeStyle = colour;
+        g.lineWidth = Math.max(1, Number(width) * 2) * dpr;
+        g.beginPath();
+        for (const l of ls) {
+          g.moveTo(X(l[0]), Y(l[1]));
+          g.lineTo(X(l[2]), Y(l[3]));
+        }
+        g.stroke();
+      }
+      continue;
+    }
     g.strokeStyle = LAYERS[name].color;
     g.lineWidth = LAYERS[name].width * dpr;
     g.beginPath();
@@ -164,6 +203,7 @@ async function main() {
   $("unit").addEventListener("change", run);
   $("dpi").addEventListener("change", run);
   $("adjust").addEventListener("change", run);
+  $("own-colours").addEventListener("change", () => draw(shown));
   $("download").addEventListener("click", () => {
     if (!result) return;
     const blob = new Blob([result.dxf], { type: "application/dxf" });

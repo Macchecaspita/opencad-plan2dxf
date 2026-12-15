@@ -9,7 +9,7 @@
 <body>
 <header>
   <h1>Plan2DXF</h1>
-  <p class="sub">Dal disegno architettonico al DXF, con muri e quote sui loro layer.
+  <p class="sub">Dal disegno architettonico al DXF, con muri, quote e retini sui loro layer.
     Il file resta sul tuo computer: la conversione avviene nel browser.</p>
 </header>
 
@@ -44,6 +44,7 @@
 
   <section class="view">
     <div class="layers" id="layers"></div>
+    <label class="check"><input id="own-colours" type="checkbox" checked> Colori e spessori del disegno (altrimenti i colori dei layer)</label>
     <canvas id="canvas" width="1200" height="800" aria-label="Anteprima del disegno"></canvas>
   </section>
 </main>

@@ -1,11 +1,11 @@
 # Plan2DXF
 
-**Dal disegno architettonico al DXF, con muri e quote sui loro layer.**
+**Dal disegno architettonico al DXF, con muri, quote e retini sui loro layer.**
 Plugin per [Open CAD Studio](https://github.com/HakanSeven12/OpenCADStudio),
 **utilizzabile anche senza**: nel browser oppure da riga di comando.
 
 > 🇬🇧 *From an architectural drawing (PDF, later scans and photocopies) to DXF,
-> with walls and dimensions on their own layers. A plugin for Open CAD Studio
+> with walls, dimensions and hatches on their own layers, keeping the colours and widths of the pens. A plugin for Open CAD Studio
 > that also works without it: in the browser or from the command line.*
 
 > **Versione di test (0.x).** Oggi legge i **PDF vettoriali** stampati da un CAD
@@ -29,7 +29,7 @@ plan2dxf pianta.pdf                 # scala e unità ricavate dalle quote
 plan2dxf pianta.pdf --scala 100 --unita m --solo-scala
 ```
 
-## Cosa fa oggi (0.3)
+## Cosa fa oggi (0.4)
 
 Da un **PDF vettoriale**, quello che si ottiene stampando in PDF da un CAD:
 
@@ -37,8 +37,19 @@ Da un **PDF vettoriale**, quello che si ottiene stampando in PDF da un CAD:
 - scarta le maschere bianche;
 - mette sul layer **MURI** le linee della penna più pesante, se è nettamente più pesante delle altre, e le campiture piene delle sezioni dei muri;
 - riconosce le **quote**: il numero (`3.45`, `345`, `3,45`), la linea di quota parallela vicino al numero, i trattini o le frecce alle estremità e le linee di richiamo. Le mette sul layer **QUOTE**. Anche le quote in catena disegnate su una sola linea: ogni valore prende il suo tratto tra due trattini;
+- riconosce i **retini** e li mette sul layer **RETINI** (vedi sotto);
 - mette gli altri testi su **TESTI** e il resto su **ALTRO**;
-- scrive un DXF R12, che si apre con qualsiasi CAD, in **millimetri reali**.
+- ogni linea conserva **spessore e colore** della sua penna;
+- scrive un DXF R2000, che si apre con qualsiasi CAD attuale, in **millimetri reali**.
+
+### Spessori, colori e retini
+
+- **Spessori.** Lo spessore di ogni penna nel PDF diventa lo spessore della linea nel DXF, arrotondato al più vicino tra quelli standard dei CAD (0,09 · 0,18 · 0,25 · 0,35 · 0,50 mm…). Nel DXF la visualizzazione degli spessori è già attiva.
+- **Colori.** Ogni linea e ogni campitura porta il suo colore esatto (colore RGB, con accanto il colore indice più vicino per i programmi che non leggono l'RGB). Il nero è scritto come colore 7, che il CAD mostra nero su sfondo bianco e bianco su sfondo nero.
+- **Campiture colorate.** Le aree piene colorate (intonaci, laterizi, vetri, coperture…) diventano retini pieni (HATCH) sul layer RETINI, con il loro colore e con i fori (per esempio le finestre in un intonaco). Le campiture nere o grigie abbastanza grandi restano sezioni di muro, su MURI.
+- **Retini a tratteggio.** I motivi disegnati a linee (tegole, mattoni, puntinati…) si riconoscono perché sono fatti di tanti tratti corti uguali, vicini tra loro. Le loro linee vanno sul layer RETINI, compresi i pezzi tagliati al bordo del motivo. Pochi tratti uguali e distanti, come i trattini delle quote o le lettere di un titolo, non sono un retino.
+
+Limiti di oggi: i retini a tratteggio restano linee sul layer RETINI, non diventano un HATCH a motivo. I riempimenti che il CAD ha disegnato con linee fitte (tapparelle, telai scuri) vengono presi anch'essi come retini. Le sezioni dei muri colorate (per esempio in rosso o in giallo per nuove costruzioni e demolizioni) finiscono su RETINI e non su MURI.
 
 ### Dalle quote alla grandezza reale
 
@@ -64,6 +75,7 @@ Quando qualcosa non si può leggere lo dice. Per esempio: tutte le linee hanno l
 ## Programma dei lavori
 
 1. ✅ **PDF vettoriale → DXF** con layer MURI, QUOTE, TESTI e ALTRO; pagina web, riga di comando e plugin.
+   ✅ Spessori e colori delle penne, retini su un layer apposito.
 2. ✅ **Misure dalle quote**: scala e unità ricavate dai valori, geometria adattata perché ogni quota misuri il suo valore, elenco delle quote che si contraddicono.
 3. **Scansioni e foto** (JPG, PNG, TIFF, PDF scansionati): ✅ raddrizzamento e vettorializzazione di linee orizzontali e verticali; da fare la lettura dei numeri (OCR), le linee oblique e gli archi.
 4. **Fotocopie a pezzi**: più fogli A4 o A3 di una tavola A1 o A0, ricomposti in una sola tavola, anche se leggermente ruotati o rimpiccioliti.

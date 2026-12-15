@@ -17,4 +17,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 fax = "0.3"
 
 [dev-dependencies]
+# Only to check that the DXF written is read back by a CAD library (the one
+# Open CAD Studio uses); the engine does not depend on it.
+acadrust = { version = "0.6.9", default-features = false }
 lopdf = { version = "0.48", default-features = false }

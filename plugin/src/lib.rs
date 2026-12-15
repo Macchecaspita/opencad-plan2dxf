@@ -13,9 +13,10 @@ use ocs_plugin_api::host::{BuiltinPlugin, HostApi, LayerConfig, TableOperation};
 use ocs_plugin_api::manifest::{ApiVersion, PluginManifest};
 use ocs_plugin_api::ribbon::{CadModule, IconKind, ModuleEvent, RibbonGroup, RibbonItem, ToolDef};
 
-use codec::entities::{Line, Text};
-use codec::{EntityType, Vector3};
-use plan2dxf_core::{convert, Layer, Options};
+use codec::entities::{BoundaryEdge, BoundaryPath, BoundaryPathFlags, Hatch, Line, PolylineEdge, Text};
+use codec::{Color, EntityType, LineWeight, Vector2, Vector3};
+use plan2dxf_core::model::{lineweight, BLACK};
+use plan2dxf_core::{convert, Layer, Options, Rgb};
 
 pub const PLUGIN_ID: &str = "opencad.plan2dxf";
 
@@ -23,7 +24,8 @@ static MANIFEST: PluginManifest = PluginManifest {
     id: PLUGIN_ID,
     name: "Plan2DXF",
     version: env!("CARGO_PKG_VERSION"),
-    description: "Imports an architectural drawing (vector PDF or scan) with walls and dimensions on their own layers. \
+    description: "Imports an architectural drawing (vector PDF or scan) with walls, dimensions and hatches on their own layers, \
+                  keeping the colours and widths of the pens. \
                   The same engine also works without Open CAD Studio, in the browser and from the command line.",
     api_version: ApiVersion::CURRENT,
     ribbon_order: 62,
@@ -98,6 +100,11 @@ fn ensure_layer(host: &mut dyn HostApi, layer: Layer) {
     }
 }
 
+/// Black as colour 7 (black on white, white on black), else the exact colour.
+fn colour(c: Rgb) -> Color {
+    if c == BLACK { Color::from_index(7) } else { Color::Rgb { r: c[0], g: c[1], b: c[2] } }
+}
+
 fn import(host: &mut dyn HostApi, path: &str) {
     if path.is_empty() {
         host.push_error("P2D_IMPORTA: nessun file scelto.");
@@ -122,12 +129,32 @@ fn import(host: &mut dyn HostApi, path: &str) {
     for l in Layer::ALL {
         ensure_layer(host, l);
     }
-    let mut ents: Vec<EntityType> = Vec::with_capacity(d.lines.len() + d.texts.len());
+    let mut ents: Vec<EntityType> = Vec::with_capacity(d.hatches.len() + d.lines.len() + d.texts.len());
+    // Fills first: the lines are drawn over them.
+    for h in &d.hatches {
+        let mut e = Hatch::solid();
+        for (i, r) in h.rings.iter().filter(|r| r.len() >= 3).enumerate() {
+            let mut flags = BoundaryPathFlags::new();
+            flags.set_polyline(true);
+            flags.set_external(i == 0);
+            let mut path = BoundaryPath::with_flags(flags);
+            path.add_edge(BoundaryEdge::Polyline(PolylineEdge::new(r.iter().map(|p| Vector2::new(p[0], p[1])).collect(), true)));
+            e.add_path(path);
+        }
+        if !e.has_paths() {
+            continue;
+        }
+        e.common.layer = h.layer.name().to_string();
+        e.common.color = colour(h.color);
+        ents.push(EntityType::Hatch(Box::new(e)));
+    }
     for l in &d.lines {
         let mut e = Line::new();
         e.start = Vector3::new(l.a[0], l.a[1], 0.0);
         e.end = Vector3::new(l.b[0], l.b[1], 0.0);
         e.common.layer = l.layer.name().to_string();
+        e.common.color = colour(l.color);
+        e.common.line_weight = LineWeight::Value(lineweight(l.width));
         ents.push(EntityType::Line(e));
     }
     for t in &d.texts {
@@ -140,10 +167,12 @@ fn import(host: &mut dyn HostApi, path: &str) {
     host.end_undo_group();
     host.set_dirty();
     host.push_info(&format!(
-        "P2D_IMPORTA: unità millimetri. Linee: {} su MURI, {} su QUOTE, {} su ALTRO; testi {}, quote lette {}.",
+        "P2D_IMPORTA: unità millimetri. Linee: {} su MURI, {} su QUOTE, {} su RETINI, {} su ALTRO; campiture {} su RETINI; testi {}, quote lette {}.",
         d.count(Layer::Walls),
         d.count(Layer::Dimensions),
+        d.count(Layer::Hatches),
         d.count(Layer::Other),
+        d.hatch_count(Layer::Hatches),
         d.texts.len(),
         d.dimensions.len()
     ));

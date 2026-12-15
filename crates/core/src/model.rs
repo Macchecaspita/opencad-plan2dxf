@@ -4,6 +4,22 @@
 /// A point, in millimetres.
 pub type P2 = [f64; 2];
 
+/// A colour, 0–255 for red, green and blue.
+pub type Rgb = [u8; 3];
+
+/// Black: the pen of a drawing printed without colours.
+pub const BLACK: Rgb = [0, 0, 0];
+
+/// The standard lineweights of a CAD, in hundredths of a millimetre.
+pub const LINEWEIGHTS: [i16; 24] = [0, 5, 9, 13, 15, 18, 20, 25, 30, 35, 40, 50, 53, 60, 70, 80, 90, 100, 106, 120, 140, 158, 200, 211];
+
+/// The standard lineweight nearest to a pen width in mm on the paper, in
+/// hundredths of a millimetre.
+pub fn lineweight(width: f64) -> i16 {
+    let w = width * 100.0;
+    *LINEWEIGHTS.iter().min_by(|a, b| (**a as f64 - w).abs().total_cmp(&(**b as f64 - w).abs())).unwrap_or(&0)
+}
+
 /// The layers of the result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Layer {
@@ -14,14 +30,16 @@ pub enum Layer {
     Dimensions,
     /// Any other text.
     Texts,
-    /// Everything else (furniture, hatches, frames…).
+    /// Everything else (furniture, frames…).
     Other,
+    /// Hatches: coloured fills and the lines of patterns.
+    Hatches,
     /// The values of the dimensions the drawing could not be made to match.
     Check,
 }
 
 impl Layer {
-    pub const ALL: [Layer; 5] = [Layer::Walls, Layer::Dimensions, Layer::Texts, Layer::Other, Layer::Check];
+    pub const ALL: [Layer; 6] = [Layer::Walls, Layer::Dimensions, Layer::Texts, Layer::Other, Layer::Hatches, Layer::Check];
 
     /// The layer's name in the DXF.
     pub fn name(self) -> &'static str {
@@ -30,6 +48,7 @@ impl Layer {
             Layer::Dimensions => "QUOTE",
             Layer::Texts => "TESTI",
             Layer::Other => "ALTRO",
+            Layer::Hatches => "RETINI",
             Layer::Check => "QUOTE_DA_VERIFICARE",
         }
     }
@@ -41,6 +60,7 @@ impl Layer {
             Layer::Dimensions => 3,
             Layer::Texts => 2,
             Layer::Other => 8,
+            Layer::Hatches => 9,
             Layer::Check => 1,
         }
     }
@@ -50,6 +70,24 @@ impl Layer {
 pub struct Line {
     pub a: P2,
     pub b: P2,
+    pub layer: Layer,
+    /// Pen width in mm on the paper (0 = the thinnest).
+    pub width: f64,
+    pub color: Rgb,
+}
+
+impl Line {
+    /// A thin black line.
+    pub fn new(a: P2, b: P2, layer: Layer) -> Line {
+        Line { a, b, layer, width: 0.0, color: BLACK }
+    }
+}
+
+/// A filled area: its outlines (holes by the even-odd rule) and its colour.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hatch {
+    pub rings: Vec<Vec<P2>>,
+    pub color: Rgb,
     pub layer: Layer,
 }
 
@@ -168,6 +206,7 @@ impl Report {
 #[derive(Debug, Clone, Default)]
 pub struct Drawing {
     pub lines: Vec<Line>,
+    pub hatches: Vec<Hatch>,
     pub texts: Vec<Text>,
     pub dimensions: Vec<Dimension>,
     /// Notes for the user (what could not be read, and why).
@@ -178,7 +217,12 @@ pub struct Drawing {
 impl Drawing {
     /// Lowest and highest corner of everything, if there is anything.
     pub fn bounds(&self) -> Option<(P2, P2)> {
-        let pts = self.lines.iter().flat_map(|l| [l.a, l.b]).chain(self.texts.iter().map(|t| t.at));
+        let pts = self
+            .lines
+            .iter()
+            .flat_map(|l| [l.a, l.b])
+            .chain(self.hatches.iter().flat_map(|h| h.rings.iter().flatten().copied()))
+            .chain(self.texts.iter().map(|t| t.at));
         let mut it = pts.peekable();
         it.peek()?;
         let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
@@ -187,6 +231,11 @@ impl Drawing {
             hi = [hi[0].max(p[0]), hi[1].max(p[1])];
         }
         Some((lo, hi))
+    }
+
+    /// How many hatches are on `layer`.
+    pub fn hatch_count(&self, layer: Layer) -> usize {
+        self.hatches.iter().filter(|h| h.layer == layer).count()
     }
 
     /// How many lines are on `layer`.
@@ -200,6 +249,9 @@ impl Drawing {
         for l in &mut self.lines {
             s(&mut l.a);
             s(&mut l.b);
+        }
+        for h in &mut self.hatches {
+            h.rings.iter_mut().flatten().for_each(s);
         }
         for t in &mut self.texts {
             s(&mut t.at);

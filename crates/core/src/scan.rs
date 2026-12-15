@@ -400,10 +400,10 @@ pub fn vectorize(g: &Gray, dpi: f64) -> (Raw, f64) {
                 } else {
                     vec![to_mm(lo, from), to_mm(hi, from), to_mm(hi, to), to_mm(lo, to)]
                 };
-                raw.fills.push(Fill { rings: vec![ring] });
+                raw.fills.push(Fill { rings: vec![ring], color: crate::pdf::BLACK, pattern: false, order: 0 });
             } else {
                 let pts = if horizontal { vec![to_mm(from, mid), to_mm(to, mid)] } else { vec![to_mm(mid, from), to_mm(mid, to)] };
-                raw.strokes.push(Stroke { pts, closed: false, width: t * mm });
+                raw.strokes.push(Stroke { pts, closed: false, width: t * mm, color: crate::pdf::BLACK, order: 0 });
             }
         }
     }

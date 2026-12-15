@@ -38,3 +38,9 @@ footer a { color: var(--accent); }
 .check input { width: auto; }
 .hint { margin: 10px 0 0; font-size: 12px; color: var(--muted); }
 #conflicts { margin: 8px 0 0; padding-left: 18px; font-size: 13px; color: #a3261b; }
+
+.view > .check {
+  display: block;
+  margin: 0 0 8px;
+  font-size: 13px;
+}

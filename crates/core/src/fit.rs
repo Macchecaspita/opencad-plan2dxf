@@ -381,8 +381,8 @@ mod tests {
         // A 4.00 × 3.00 room drawn 42 × 29 mm at 1:100.
         let mut d = Drawing {
             lines: vec![
-                crate::model::Line { a: [0.0, 0.0], b: [42.0, 0.0], layer: Layer::Walls },
-                crate::model::Line { a: [42.0, 0.0], b: [42.0, 29.0], layer: Layer::Walls },
+                crate::model::Line::new([0.0, 0.0], [42.0, 0.0], Layer::Walls),
+                crate::model::Line::new([42.0, 0.0], [42.0, 29.0], Layer::Walls),
             ],
             texts: vec![],
             dimensions: vec![dim([0.0, -8.0], [42.0, -8.0], "4.00", 0), dim([50.0, 0.0], [50.0, 29.0], "3.00", 1)],

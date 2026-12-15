@@ -24,12 +24,25 @@ pub struct Stroke {
     pub closed: bool,
     /// Pen width in mm on the paper (0 = the thinnest the device can draw).
     pub width: f64,
+    /// Pen colour.
+    pub color: Rgb,
+    /// Order in which it was painted on the page (shared with fills).
+    pub order: usize,
 }
+
+pub use crate::model::{Rgb, BLACK};
 
 /// A filled area: its outlines, coordinates in mm on the paper.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fill {
     pub rings: Vec<Vec<P2>>,
+    /// Fill colour (for a pattern, the colour it is drawn with if known,
+    /// else grey).
+    pub color: Rgb,
+    /// Filled with a pattern (a hatch the PDF keeps as a tile), not a colour.
+    pub pattern: bool,
+    /// Order in which it was painted on the page (shared with strokes).
+    pub order: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -87,7 +100,7 @@ pub fn read_page(bytes: &[u8], page: usize) -> Result<Raw, PdfError> {
     let Some(&id) = pages.get(&(page as u32)) else {
         return Err(PdfError::NoPage { page, pages: pages.len() });
     };
-    let mut r = Reader { doc: &doc, out: Raw::default(), fonts: HashMap::new(), largest: 0.0 };
+    let mut r = Reader { doc: &doc, out: Raw::default(), fonts: HashMap::new(), largest: 0.0, painted: 0 };
     let page_dict = doc.get_dictionary(id).map_err(|e| PdfError::Unreadable(e.to_string()))?;
     let media = inherited(&doc, page_dict, b"MediaBox").and_then(|o| rect(&doc, o)).unwrap_or([0.0, 0.0, 595.0, 842.0]);
     let rotate = inherited(&doc, page_dict, b"Rotate").and_then(num).unwrap_or(0.0).rem_euclid(360.0);
@@ -320,6 +333,10 @@ struct State {
     /// The fill colour is white (the path is a mask, not a drawing).
     fill_white: bool,
     stroke_white: bool,
+    fill: Rgb,
+    stroke: Rgb,
+    /// The fill colour is a pattern.
+    fill_pattern: bool,
     font_size: f64,
     leading: f64,
     h_scale: f64,
@@ -328,7 +345,7 @@ struct State {
 
 impl Default for State {
     fn default() -> Self {
-        State { ctm: IDENTITY, width: 1.0, fill_white: false, stroke_white: false, font_size: 0.0, leading: 0.0, h_scale: 1.0, rise: 0.0 }
+        State { ctm: IDENTITY, width: 1.0, fill_white: false, stroke_white: false, fill: BLACK, stroke: BLACK, fill_pattern: false, font_size: 0.0, leading: 0.0, h_scale: 1.0, rise: 0.0 }
     }
 }
 
@@ -336,6 +353,8 @@ struct Reader<'a> {
     doc: &'a Document,
     out: Raw,
     fonts: HashMap<ObjectId, Font>,
+    /// Paths painted so far.
+    painted: usize,
     /// Area (mm²) of the largest image read so far.
     largest: f64,
 }
@@ -347,6 +366,25 @@ fn white(ops: &[Object]) -> bool {
         1 | 3 => v.iter().all(|&x| x >= 0.999),
         4 => v.iter().all(|&x| x <= 0.001),
         _ => false,
+    }
+}
+
+/// The colour given by these operands: grey, RGB or CMYK by their number.
+/// `None` for a pattern (a name) or anything else.
+fn rgb(ops: &[Object]) -> Option<Rgb> {
+    if ops.iter().any(|o| matches!(o, Object::Name(_))) {
+        return None;
+    }
+    let v: Vec<f64> = ops.iter().filter_map(num).map(|x| x.clamp(0.0, 1.0)).collect();
+    let b = |x: f64| (x * 255.0).round() as u8;
+    match v.len() {
+        1 => Some([b(v[0]); 3]),
+        3 => Some([b(v[0]), b(v[1]), b(v[2])]),
+        4 => {
+            let k = 1.0 - v[3];
+            Some([b((1.0 - v[0]) * k), b((1.0 - v[1]) * k), b((1.0 - v[2]) * k)])
+        }
+        _ => None,
     }
 }
 
@@ -398,8 +436,35 @@ impl Reader<'_> {
                 }
                 "cm" => st.ctm = mul([n(0), n(1), n(2), n(3), n(4), n(5)], st.ctm),
                 "w" => st.width = n(0),
-                "g" | "rg" | "k" | "sc" | "scn" => st.fill_white = white(o),
-                "G" | "RG" | "K" | "SC" | "SCN" => st.stroke_white = white(o),
+                "g" | "rg" | "k" | "sc" | "scn" => {
+                    st.fill_white = white(o);
+                    match rgb(o) {
+                        Some(c) => {
+                            st.fill = c;
+                            st.fill_pattern = false;
+                        }
+                        None => {
+                            st.fill_pattern = true;
+                            st.fill = [128, 128, 128];
+                        }
+                    }
+                }
+                "G" | "RG" | "K" | "SC" | "SCN" => {
+                    st.stroke_white = white(o);
+                    if let Some(c) = rgb(o) {
+                        st.stroke = c;
+                    }
+                }
+                // A new colour space: its initial colour is black.
+                "cs" => {
+                    st.fill = BLACK;
+                    st.fill_white = false;
+                    st.fill_pattern = names(o) == Some(b"Pattern".as_slice());
+                }
+                "CS" => {
+                    st.stroke = BLACK;
+                    st.stroke_white = false;
+                }
                 // Path construction.
                 "m" => {
                     cur = [n(0), n(1)];
@@ -455,17 +520,18 @@ impl Reader<'_> {
                     let stroke = matches!(opn, "S" | "s" | "B" | "B*" | "b" | "b*") && !st.stroke_white;
                     let fill = matches!(opn, "f" | "F" | "f*" | "B" | "B*" | "b" | "b*") && !st.fill_white;
                     let width = st.width * stretch(st.ctm);
+                    self.painted += 1;
                     if stroke {
                         for (pts, closed) in &path {
                             if pts.len() >= 2 {
-                                self.out.strokes.push(Stroke { pts: pts.clone(), closed: *closed || close, width });
+                                self.out.strokes.push(Stroke { pts: pts.clone(), closed: *closed || close, width, color: st.stroke, order: self.painted });
                             }
                         }
                     }
                     if fill {
                         let rings: Vec<Vec<P2>> = path.iter().filter(|(p, _)| p.len() >= 3).map(|(p, _)| p.clone()).collect();
                         if !rings.is_empty() {
-                            self.out.fills.push(Fill { rings });
+                            self.out.fills.push(Fill { rings, color: st.fill, pattern: st.fill_pattern, order: self.painted });
                         }
                     }
                     path.clear();

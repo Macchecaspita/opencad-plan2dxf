@@ -18,7 +18,7 @@ pub mod model;
 pub mod pdf;
 pub mod scan;
 
-pub use model::{Conflict, Dimension, Drawing, Layer, Line, Report, Text, Unit, P2};
+pub use model::{Conflict, Dimension, Drawing, Hatch, Layer, Line, Report, Rgb, Text, Unit, P2};
 
 /// What kind of file the bytes are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
