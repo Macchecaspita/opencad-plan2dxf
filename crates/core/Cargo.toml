@@ -1,0 +1,16 @@
+[package]
+name = "plan2dxf-core"
+description = "Engine of Plan2DXF: reads architectural drawings (vector PDF, later scans) and writes DXF with walls and dimensions on their own layers."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+# Pure Rust, so the engine also builds for the browser (WebAssembly).
+lopdf = { version = "0.48", default-features = false }
+
+[dev-dependencies]
+lopdf = { version = "0.48", default-features = false }

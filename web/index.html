@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plan2DXF — dal disegno al DXF</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Plan2DXF</h1>
+  <p class="sub">Dal disegno architettonico al DXF, con muri e quote sui loro layer.
+    Il file resta sul tuo computer: la conversione avviene nel browser.</p>
+</header>
+
+<main>
+  <section class="controls">
+    <label class="drop" id="drop">
+      <input type="file" id="file" accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff">
+      <span id="dropText">Trascina qui un PDF, oppure fai clic per sceglierlo</span>
+    </label>
+    <div class="row">
+      <label>Pagina <select id="page" disabled><option>1</option></select></label>
+      <label>Scala 1: <input id="scale" type="number" min="1" step="any" value="100"></label>
+      <button id="convert" disabled>Converti</button>
+      <button id="download" disabled>Scarica DXF</button>
+    </div>
+    <div id="status" role="status"></div>
+    <ul id="notes"></ul>
+  </section>
+
+  <section class="view">
+    <div class="layers" id="layers"></div>
+    <canvas id="canvas" width="1200" height="800" aria-label="Anteprima del disegno"></canvas>
+  </section>
+</main>
+
+<footer>
+  Plan2DXF <span id="version"></span> · motore in Rust/WebAssembly ·
+  <a href="https://github.com/Macchecaspita/opencad-plan2dxf">codice sorgente</a> ·
+  disponibile anche come plugin per Open CAD Studio
+</footer>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

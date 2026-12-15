@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/cli", "crates/web"]
+# The Open CAD Studio plugin is its own workspace: it pins the host's API to
+# one CAD release, and nothing else in the repository needs it.
+exclude = ["plugin"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+authors = ["Macchecaspita"]
+repository = "https://github.com/Macchecaspita/opencad-plan2dxf"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"

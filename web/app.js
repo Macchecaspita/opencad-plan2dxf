@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The page: picks a file, runs the engine (WebAssembly) and shows the result.
+import init, { convert, pages, version } from "./pkg/plan2dxf_web.js";
+
+const LAYERS = {
+  MURI: { color: "#1d1d1b", width: 2, label: "Muri" },
+  QUOTE: { color: "#2e8b3d", width: 1, label: "Quote" },
+  TESTI: { color: "#b8860b", width: 1, label: "Testi" },
+  ALTRO: { color: "#a8a7a2", width: 1, label: "Altro" },
+};
+const visible = Object.fromEntries(Object.keys(LAYERS).map((k) => [k, true]));
+
+const $ = (id) => document.getElementById(id);
+let bytes = null;
+let fileName = "disegno";
+let result = null;
+
+function status(text, error = false) {
+  $("status").textContent = text;
+  $("status").classList.toggle("error", error);
+}
+
+async function load(file) {
+  fileName = file.name.replace(/\.[^.]+$/, "");
+  bytes = new Uint8Array(await file.arrayBuffer());
+  $("dropText").textContent = file.name;
+  const n = pages(bytes);
+  $("page").innerHTML = "";
+  for (let i = 1; i <= Math.max(n, 1); i++) $("page").append(new Option(String(i), String(i)));
+  $("page").disabled = n <= 1;
+  $("convert").disabled = false;
+  run();
+}
+
+function run() {
+  if (!bytes) return;
+  const scale = parseFloat(String($("scale").value).replace(",", ".")) || 1;
+  try {
+    result = convert(bytes, parseInt($("page").value, 10) || 1, scale);
+  } catch (e) {
+    result = null;
+    $("download").disabled = true;
+    $("notes").innerHTML = "";
+    status(String(e.message || e), true);
+    draw(null);
+    return;
+  }
+  const p = JSON.parse(result.preview);
+  status(
+    `Linee: ${p.counts.MURI} muri, ${p.counts.QUOTE} quote, ${p.counts.ALTRO} altro\n` +
+      `Testi: ${p.texts.length} · quote lette: ${p.dimensions}`
+  );
+  $("notes").innerHTML = "";
+  for (const n of p.notes) {
+    const li = document.createElement("li");
+    li.textContent = n;
+    $("notes").append(li);
+  }
+  $("download").disabled = false;
+  draw(p);
+}
+
+let shown = null;
+function draw(p) {
+  shown = p;
+  const c = $("canvas");
+  const r = c.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  c.width = Math.max(1, r.width * dpr);
+  c.height = Math.max(1, r.height * dpr);
+  const g = c.getContext("2d");
+  g.clearRect(0, 0, c.width, c.height);
+  if (!p || (!p.lines.length && !p.texts.length)) return;
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+  const grow = (x, y) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); };
+  for (const l of p.lines) { grow(l[0], l[1]); grow(l[2], l[3]); }
+  for (const t of p.texts) grow(t[0], t[1]);
+  const pad = 20 * dpr;
+  const k = Math.min((c.width - 2 * pad) / (x1 - x0 || 1), (c.height - 2 * pad) / (y1 - y0 || 1));
+  const X = (x) => pad + (x - x0) * k;
+  const Y = (y) => c.height - pad - (y - y0) * k;
+  for (const name of ["ALTRO", "QUOTE", "MURI"]) {
+    if (!visible[name]) continue;
+    g.strokeStyle = LAYERS[name].color;
+    g.lineWidth = LAYERS[name].width * dpr;
+    g.beginPath();
+    for (const l of p.lines) {
+      if (l[4] !== name) continue;
+      g.moveTo(X(l[0]), Y(l[1]));
+      g.lineTo(X(l[2]), Y(l[3]));
+    }
+    g.stroke();
+  }
+  for (const t of p.texts) {
+    const name = t[5];
+    if (!visible[name]) continue;
+    const h = t[2] * k;
+    if (h < 3 * dpr) continue;
+    g.save();
+    g.translate(X(t[0]), Y(t[1]));
+    g.rotate((-t[3] * Math.PI) / 180);
+    g.fillStyle = LAYERS[name].color;
+    g.font = `${h}px system-ui, sans-serif`;
+    g.fillText(t[4], 0, 0);
+    g.restore();
+  }
+}
+
+function layerToggles() {
+  for (const [name, l] of Object.entries(LAYERS)) {
+    const lab = document.createElement("label");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = true;
+    box.addEventListener("change", () => { visible[name] = box.checked; draw(shown); });
+    const sw = document.createElement("span");
+    sw.className = "swatch";
+    sw.style.background = l.color;
+    lab.append(box, sw, `${l.label} (${name})`);
+    $("layers").append(lab);
+  }
+}
+
+async function main() {
+  await init();
+  $("version").textContent = version();
+  layerToggles();
+  $("file").addEventListener("change", (e) => e.target.files[0] && load(e.target.files[0]));
+  const drop = $("drop");
+  drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", (e) => {
+    e.preventDefault();
+    drop.classList.remove("over");
+    if (e.dataTransfer.files[0]) load(e.dataTransfer.files[0]);
+  });
+  $("convert").addEventListener("click", run);
+  $("page").addEventListener("change", run);
+  $("scale").addEventListener("change", run);
+  $("download").addEventListener("click", () => {
+    if (!result) return;
+    const blob = new Blob([result.dxf], { type: "application/dxf" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${fileName}.dxf`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+  window.addEventListener("resize", () => draw(shown));
+}
+
+main().catch((e) => status(`Impossibile avviare il motore: ${e}`, true));

@@ -1,0 +1,125 @@
+# Push a tag `v*` to publish a release:
+# - the Open CAD Studio plugin, one library per platform, plus plugin.toml
+#   (the Plugin Manager installs it from here);
+# - the command line `plan2dxf`, one program per platform;
+# - the licences of the libraries built in (THIRD_PARTY_LICENSES.txt).
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            lib: libopencad_plan2dxf_plugin.so
+            asset: opencad.plan2dxf-linux-x86_64.so
+            cli: plan2dxf
+            cli_asset: plan2dxf-linux-x86_64
+          - os: windows-latest
+            lib: opencad_plan2dxf_plugin.dll
+            asset: opencad.plan2dxf-windows-x86_64.dll
+            cli: plan2dxf.exe
+            cli_asset: plan2dxf-windows-x86_64.exe
+          - os: macos-latest
+            lib: libopencad_plan2dxf_plugin.dylib
+            asset: opencad.plan2dxf-macos-aarch64.dylib
+            cli: plan2dxf
+            cli_asset: plan2dxf-macos-aarch64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            plugin
+      - run: cargo test --workspace --release
+      - run: cargo build --release -p plan2dxf
+      - run: cargo build --release
+        working-directory: plugin
+      - name: Stage assets
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp "plugin/target/release/${{ matrix.lib }}" "dist/${{ matrix.asset }}"
+          cp "target/release/${{ matrix.cli }}" "dist/${{ matrix.cli_asset }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.os }}
+          path: dist/*
+
+  release:
+    needs: build
+    if: ${{ always() && needs.build.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Check versions match the tag
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          for f in plugin/plugin.toml plugin/Cargo.toml Cargo.toml; do
+            v=$(grep -m1 '^version' "$f" | cut -d'"' -f2)
+            [ "$v" = "$tag" ] || { echo "::error::$f version $v != tag $GITHUB_REF_NAME"; exit 1; }
+          done
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
+      - name: Licences of the libraries built in
+        run: |
+          (cd plugin && cargo about generate --locked --fail -o ../plugin-licenses.txt licenses/about.hbs)
+          cargo about generate --locked --fail -o cli-licenses.txt licenses/about.hbs
+          { echo "== Plugin per Open CAD Studio =="; cat plugin-licenses.txt; echo; echo "== Programma a riga di comando =="; cat cli-licenses.txt; } > THIRD_PARTY_LICENSES.txt
+      - name: Release notes from CHANGELOG.md
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          awk -v v="$tag" '
+            index($0, "## [" v "]") == 1 { on = 1; next }
+            on && /^## \[/ { exit }
+            on { print }
+          ' CHANGELOG.md | tr -d '\r' | sed '/./,$!d' > notes.md
+          if [ ! -s notes.md ]; then
+            echo "::error::CHANGELOG.md has no section '## [$tag]'"
+            exit 1
+          fi
+          {
+            echo
+            echo "---"
+            echo "**Plugin:** in Open CAD Studio, comando \`PLUGINS\` → *Add repository* → \`${GITHUB_REPOSITORY}\` → scegli **${GITHUB_REF_NAME}** → *Install*, poi riavvia."
+            echo
+            echo "**Senza Open CAD Studio:** nel browser su https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/ oppure con il programma \`plan2dxf\` qui sotto."
+          } >> notes.md
+          cat notes.md
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir dist
+          cp artifacts/*/* dist/ 2>/dev/null || true
+          if [ ! -f dist/opencad.plan2dxf-windows-x86_64.dll ]; then
+            echo "::error::the Windows library was not built: nothing published"
+            exit 1
+          fi
+          cp plugin/plugin.toml THIRD_PARTY_LICENSES.txt dist/
+          title="Plan2DXF ${GITHUB_REF_NAME}"
+          case "$GITHUB_REF_NAME" in v0.*) title="$title (versione di test)";; esac
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release edit "${GITHUB_REF_NAME}" --title "$title" --notes-file notes.md --draft=false --latest
+            gh release upload "${GITHUB_REF_NAME}" dist/* --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" dist/* --title "$title" --notes-file notes.md --latest
+          fi

@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! The engine for the web page. Everything runs in the browser: the file is
+//! never sent anywhere.
+
+use plan2dxf_core::{to_dxf, Drawing, Layer, Options};
+use wasm_bindgen::prelude::*;
+
+/// The result of a conversion, for the page.
+#[wasm_bindgen]
+pub struct Result {
+    dxf: String,
+    preview: String,
+}
+
+#[wasm_bindgen]
+impl Result {
+    /// The DXF text, to download.
+    #[wasm_bindgen(getter)]
+    pub fn dxf(&self) -> String {
+        self.dxf.clone()
+    }
+
+    /// JSON for the preview: `{lines: [[x1,y1,x2,y2,layer]…], texts: [[x,y,h,angle,text,layer]…],
+    /// counts: {...}, dimensions, notes: [...]}`.
+    #[wasm_bindgen(getter)]
+    pub fn preview(&self) -> String {
+        self.preview.clone()
+    }
+}
+
+/// Converts page `page` (from 1) of the file at scale `scale`.
+#[wasm_bindgen]
+pub fn convert(bytes: &[u8], page: usize, scale: f64) -> std::result::Result<Result, JsError> {
+    let opt = Options { page, scale };
+    let (dxf, d) = to_dxf(bytes, &opt).map_err(|e| JsError::new(&e.to_string()))?;
+    Ok(Result { dxf, preview: preview_json(&d) })
+}
+
+/// How many pages a PDF has.
+#[wasm_bindgen]
+pub fn pages(bytes: &[u8]) -> usize {
+    plan2dxf_core::pdf::page_count(bytes).unwrap_or(0)
+}
+
+#[wasm_bindgen]
+pub fn version() -> String {
+    env!("CARGO_PKG_VERSION").into()
+}
+
+fn esc(s: &str) -> String {
+    let mut o = String::with_capacity(s.len() + 2);
+    o.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
+            c => o.push(c),
+        }
+    }
+    o.push('"');
+    o
+}
+
+fn num(x: f64) -> String {
+    if x.is_finite() { format!("{x:.3}") } else { "0".into() }
+}
+
+pub fn preview_json(d: &Drawing) -> String {
+    let lines: Vec<String> = d
+        .lines
+        .iter()
+        .map(|l| format!("[{},{},{},{},{}]", num(l.a[0]), num(l.a[1]), num(l.b[0]), num(l.b[1]), esc(l.layer.name())))
+        .collect();
+    let texts: Vec<String> = d
+        .texts
+        .iter()
+        .map(|t| format!("[{},{},{},{},{},{}]", num(t.at[0]), num(t.at[1]), num(t.height), num(t.angle), esc(&t.value), esc(t.layer.name())))
+        .collect();
+    let counts: Vec<String> = Layer::ALL.iter().map(|l| format!("{}:{}", esc(l.name()), d.count(*l))).collect();
+    let notes: Vec<String> = d.notes.iter().map(|n| esc(n)).collect();
+    format!(
+        "{{\"lines\":[{}],\"texts\":[{}],\"counts\":{{{}}},\"dimensions\":{},\"notes\":[{}]}}",
+        lines.join(","),
+        texts.join(","),
+        counts.join(","),
+        d.dimensions.len(),
+        notes.join(",")
+    )
+}

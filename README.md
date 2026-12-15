@@ -1,0 +1,80 @@
+# Plan2DXF
+
+**Dal disegno architettonico al DXF, con muri e quote sui loro layer.**
+Plugin per [Open CAD Studio](https://github.com/HakanSeven12/OpenCADStudio),
+**utilizzabile anche senza**: nel browser oppure da riga di comando.
+
+> 🇬🇧 *From an architectural drawing (PDF, later scans and photocopies) to DXF,
+> with walls and dimensions on their own layers. A plugin for Open CAD Studio
+> that also works without it: in the browser or from the command line.*
+
+> **Versione di test (0.x).** Oggi legge i **PDF vettoriali** stampati da un CAD.
+> Le altre funzioni sono in arrivo: vedi [Programma dei lavori](#programma-dei-lavori).
+
+## Tre modi di usarlo, un solo motore
+
+| Come | Cosa serve | Per chi |
+|---|---|---|
+| **Nel browser** | Niente da installare: apri la pagina e trascina il PDF. Il file **non lascia il tuo computer**, perché la conversione avviene nel browser. | Chi vuole solo il DXF, con qualsiasi CAD |
+| **Plugin per Open CAD Studio** | In Open CAD Studio: `PLUGINS` → *Add repository* → `Macchecaspita/opencad-plan2dxf` → *Install*, poi riavvia. Scheda **Plan2DXF** → *Importa disegno*. | Chi lavora in Open CAD Studio |
+| **Riga di comando** | Il programma `plan2dxf` dalla pagina delle [release](https://github.com/Macchecaspita/opencad-plan2dxf/releases). | Conversioni di molti file in una volta |
+
+Pagina web: **https://macchecaspita.github.io/opencad-plan2dxf/**
+
+```powershell
+plan2dxf pianta.pdf --scala 100 -o pianta.dxf
+```
+
+## Cosa fa oggi (0.1)
+
+Da un **PDF vettoriale**, quello che si ottiene stampando in PDF da un CAD:
+
+- legge linee, archi e testi, anche dentro i blocchi (form XObject) e con la pagina ruotata;
+- scarta le maschere bianche;
+- mette sul layer **MURI** le linee della penna più pesante, se è nettamente più pesante delle altre, e le campiture piene delle sezioni dei muri;
+- riconosce le **quote**: il numero (`3.45`, `345`, `3,45`), la linea di quota parallela vicino al numero, i trattini o le frecce alle estremità e le linee di richiamo. Le mette sul layer **QUOTE**;
+- mette gli altri testi su **TESTI** e il resto su **ALTRO**;
+- scrive un DXF R12, che si apre con qualsiasi CAD. Le unità sono millimetri reali: millimetri sulla carta per la scala indicata.
+
+Quando qualcosa non si può leggere lo dice. Per esempio: tutte le linee hanno lo stesso spessore, i testi sono disegnati a linee, oppure il PDF è una scansione.
+
+## Programma dei lavori
+
+1. ✅ **PDF vettoriale → DXF** con layer MURI, QUOTE, TESTI e ALTRO; pagina web, riga di comando e plugin.
+2. **Misure dalle quote**: scala ricavata dai valori, poi la geometria corretta perché ogni quota misuri il suo valore. Le quote che si contraddicono vengono elencate.
+3. **Scansioni e foto** (JPG, PNG, TIFF, PDF scansionati): raddrizzamento, vettorializzazione e lettura dei numeri (OCR).
+4. **Fotocopie a pezzi**: più fogli A4 o A3 di una tavola A1 o A0, ricomposti in una sola tavola, anche se leggermente ruotati o rimpiccioliti.
+5. **Più viste nello stesso foglio**: piante e sezioni separate e trattate una per una.
+6. **Prospetti** senza quote: larghezze dalle piante e altezze dalle sezioni, con abbinamento assistito.
+7. Programma desktop installabile (la stessa interfaccia della pagina web).
+
+## Com'è fatto
+
+```
+crates/core   il motore (Rust): legge, riconosce, scrive il DXF. Non sa chi lo usa.
+crates/cli    la riga di comando
+crates/web    il motore per il browser (WebAssembly)
+web/          la pagina web
+plugin/       il collegamento a Open CAD Studio (un workspace a sé)
+```
+
+Il plugin è solo un sottile collegamento al motore. Se Open CAD Studio cambiasse
+o venisse abbandonato, si tocca solo `plugin/`: pagina web e riga di comando
+continuano a funzionare.
+
+### Compilare
+
+```powershell
+cargo test --workspace                 # motore e riga di comando
+.\scripts\build-web.ps1                # pagina web in web/ (serve wasm-bindgen-cli)
+cd plugin; cargo build --release       # plugin per Open CAD Studio
+```
+
+Il plugin è compilato per **Open CAD Studio v2026.51 (Plugin API 66)**. Per
+un'altra versione del CAD si aggiornano `rev` in `plugin/Cargo.toml` e
+`api_version` in `plugin/plugin.toml`.
+
+## Licenza
+
+[GPL-3.0-only](LICENSE). Le licenze delle librerie incluse sono in
+`THIRD_PARTY_LICENSES.txt`, allegato a ogni release.
