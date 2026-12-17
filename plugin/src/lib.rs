@@ -100,6 +100,19 @@ fn ensure_layer(host: &mut dyn HostApi, layer: Layer) {
     }
 }
 
+/// The reader of the words of scans: its model next to the plugin, loaded
+/// once.
+fn reader() -> Option<std::sync::Arc<plan2dxf_core::ocr::Reader>> {
+    static READER: std::sync::OnceLock<Option<std::sync::Arc<plan2dxf_core::ocr::Reader>>> = std::sync::OnceLock::new();
+    READER
+        .get_or_init(|| {
+            let dir = std::path::PathBuf::from(std::env::var_os("APPDATA")?).join("OpenCADStudio").join("plugins").join("opencad.plan2dxf");
+            let model = std::fs::read(dir.join(plan2dxf_core::ocr::MODEL_FILE)).ok()?;
+            plan2dxf_core::ocr::Reader::new(model).ok().map(std::sync::Arc::new)
+        })
+        .clone()
+}
+
 /// Black as colour 7 (black on white, white on black), else the exact colour.
 fn colour(c: Rgb) -> Color {
     if c == BLACK { Color::from_index(7) } else { Color::Rgb { r: c[0], g: c[1], b: c[2] } }
@@ -118,7 +131,7 @@ fn import(host: &mut dyn HostApi, path: &str) {
         }
     };
     let scale = scale();
-    let d = match convert(&bytes, &Options { scale, ..Options::default() }) {
+    let d = match convert(&bytes, &Options { scale, reader: reader(), ..Options::default() }) {
         Ok(d) => d,
         Err(e) => {
             host.push_error(&format!("P2D_IMPORTA: {e}."));

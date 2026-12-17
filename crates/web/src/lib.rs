@@ -5,6 +5,19 @@
 use plan2dxf_core::{to_dxf, Drawing, Layer, Options, Unit};
 use wasm_bindgen::prelude::*;
 
+thread_local! {
+    /// The reader of the words of scans, once its model is loaded.
+    static READER: std::cell::RefCell<Option<std::sync::Arc<plan2dxf_core::ocr::Reader>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Loads the model that reads the words of scans (text-recognition.onnx).
+#[wasm_bindgen]
+pub fn load_reader(model: Vec<u8>) -> std::result::Result<(), JsError> {
+    let r = plan2dxf_core::ocr::Reader::new(model).map_err(|e| JsError::new(&e))?;
+    READER.with(|c| *c.borrow_mut() = Some(std::sync::Arc::new(r)));
+    Ok(())
+}
+
 /// The result of a conversion, for the page.
 #[wasm_bindgen]
 pub struct Result {
@@ -34,7 +47,7 @@ impl Result {
 /// `dpi` 0: the resolution written in a scan (300 if it does not say).
 #[wasm_bindgen]
 pub fn convert(bytes: &[u8], page: usize, scale: f64, unit: &str, adjust: bool, dpi: f64) -> std::result::Result<Result, JsError> {
-    let opt = Options { page, scale: (scale > 0.0).then_some(scale), unit: Unit::parse(unit), adjust, dpi: (dpi > 0.0).then_some(dpi) };
+    let opt = Options { page, scale: (scale > 0.0).then_some(scale), unit: Unit::parse(unit), adjust, dpi: (dpi > 0.0).then_some(dpi), reader: READER.with(|c| c.borrow().clone()) };
     let (dxf, d) = to_dxf(bytes, &opt).map_err(|e| JsError::new(&e.to_string()))?;
     Ok(Result { dxf, preview: preview_json(&d) })
 }

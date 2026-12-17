@@ -11,7 +11,7 @@ Plugin per [Open CAD Studio](https://github.com/HakanSeven12/OpenCADStudio),
 > **Versione di test (0.x).** Oggi legge i **PDF vettoriali** stampati da un CAD
 > e li porta a grandezza reale seguendo i valori delle quote. Dalle **scansioni**
 > (JPG, PNG, TIFF, PDF scansionati) ricava già muri, linee e scritte, raddrizzando il foglio;
-> la lettura dei numeri delle quote nelle scansioni è il prossimo passo.
+> nelle scansioni legge anche i valori delle quote (OCR) e ne ricava la scala.
 > Le altre funzioni sono in arrivo: vedi [Programma dei lavori](#programma-dei-lavori).
 
 ## Tre modi di usarlo, un solo motore
@@ -29,7 +29,7 @@ plan2dxf pianta.pdf                 # scala e unità ricavate dalle quote
 plan2dxf pianta.pdf --scala 100 --unita m --solo-scala
 ```
 
-## Cosa fa oggi (0.5)
+## Cosa fa oggi (0.6)
 
 Da un **PDF vettoriale**, quello che si ottiene stampando in PDF da un CAD:
 
@@ -67,9 +67,10 @@ JPG, PNG, TIFF e PDF scansionati (immagini JPEG, compresse o fax bianco e nero):
 4. **Linee.** I tratti spessi (sezioni dei muri campite) diventano campiture su MURI. Il resto viene assottigliato fino alla sua linea di mezzo e seguito: le linee escono dritte a qualsiasi angolo, con il loro spessore; i pezzi di una linea interrotta da una fotocopia sbiadita vengono riuniti.
 5. **Muri a due linee.** Nei disegni a mano i muri sono due linee con il bianco in mezzo: due linee parallele affacciate, a distanza di spessore di muro e senza nulla in mezzo, vanno su MURI. Una serie di linee equidistanti (i gradini di una scala) non è un muro.
 6. **Linee di quota.** La linea su cui sta scritto un valore, anche se spezzata o interrotta dal numero, va su QUOTE.
-7. **Risoluzione.** I dpi sono letti dal file (o, nei PDF, dalla dimensione dell'immagine sulla pagina); altrimenti si presume 300 dpi. Si possono indicare con `--dpi`.
+7. **Lettura dei valori (OCR).** Ogni parola trovata viene letta, anche se scritta in verticale. I valori come "m.4,30" diventano testi sul layer QUOTE e quote vere: danno la scala (anche di una fotocopia ridotta) e le misure a cui adattare il disegno. Su un foglio con valori in metri ("m."), i numeri senza "m" sono centimetri (gli spessori dei muri). Le altre parole restano disegnate sul layer TESTI. Il modello di lettura è [`models/text-recognition.onnx`](models/LICENSE.md); senza, le scansioni si convertono lo stesso ma i numeri non si leggono.
+8. **Risoluzione.** I dpi sono letti dal file (o, nei PDF, dalla dimensione dell'immagine sulla pagina); altrimenti si presume 300 dpi. Si possono indicare con `--dpi`.
 
-Limiti di oggi per le scansioni: le quote non si leggono ancora, quindi la scala va indicata; gli archi escono come tanti segmenti; nei prospetti e nelle planimetrie anche altre coppie di linee parallele finiscono su MURI; una scritta che tocca una linea (una sottolineatura) resta disegno; niente correzione della prospettiva delle foto.
+Limiti di oggi per le scansioni: qualche numero viene letto male (un trattino di quota preso per un "1") e qualche tratto di quota è delimitato male: queste quote finiscono su QUOTE_DA_VERIFICARE; gli archi escono come tanti segmenti; nei prospetti e nelle planimetrie anche altre coppie di linee parallele finiscono su MURI; una scritta che tocca una linea (una sottolineatura) resta disegno; niente correzione della prospettiva delle foto.
 
 Limite di oggi: l'adattamento vale per tutto il foglio. Una quota orizzontale sposta le stesse X in tutta la pianta. Le quote oblique vengono solo controllate.
 
@@ -80,7 +81,7 @@ Quando qualcosa non si può leggere lo dice. Per esempio: tutte le linee hanno l
 1. ✅ **PDF vettoriale → DXF** con layer MURI, QUOTE, TESTI e ALTRO; pagina web, riga di comando e plugin.
    ✅ Spessori e colori delle penne, retini su un layer apposito.
 2. ✅ **Misure dalle quote**: scala e unità ricavate dai valori, geometria adattata perché ogni quota misuri il suo valore, elenco delle quote che si contraddicono.
-3. **Scansioni e foto** (JPG, PNG, TIFF, PDF scansionati): ✅ raddrizzamento, linee a qualsiasi angolo, scritte separate dal disegno, muri a due linee, linee di quota; da fare la lettura dei numeri (OCR) e gli archi.
+3. **Scansioni e foto** (JPG, PNG, TIFF, PDF scansionati): ✅ raddrizzamento, linee a qualsiasi angolo, scritte separate dal disegno, muri a due linee, linee di quota, lettura dei valori (OCR); da fare gli archi.
 4. **Fotocopie a pezzi**: più fogli A4 o A3 di una tavola A1 o A0, ricomposti in una sola tavola, anche se leggermente ruotati o rimpiccioliti.
 5. **Più viste nello stesso foglio**: piante e sezioni separate e trattate una per una.
 6. **Prospetti** senza quote: larghezze dalle piante e altezze dalle sezioni, con abbinamento assistito.
@@ -116,3 +117,5 @@ un'altra versione del CAD si aggiornano `rev` in `plugin/Cargo.toml` e
 
 [GPL-3.0-only](LICENSE). Le licenze delle librerie incluse sono in
 `THIRD_PARTY_LICENSES.txt`, allegato a ogni release.
+
+Il modello per la lettura delle scritte (`models/text-recognition.onnx`) è di [ocrs](https://github.com/robertknight/ocrs-models), addestrato sul dataset HierText di Google Research, con licenza CC BY-SA 4.0: vedi [models/LICENSE.md](models/LICENSE.md).

@@ -61,6 +61,10 @@ pub struct Word {
     pub max: P2,
     /// Written upright (turned 90°), as the values of vertical dimensions.
     pub upright: bool,
+    /// What it says, when it could be read.
+    pub text: Option<String>,
+    /// Upright writing read from the bottom up (turned anticlockwise).
+    pub upward: bool,
 }
 
 /// The content of one page.

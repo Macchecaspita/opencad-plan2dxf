@@ -11,6 +11,9 @@ $dest = Join-Path $env:APPDATA 'OpenCADStudio\plugins\opencad.plan2dxf'
 New-Item -ItemType Directory -Force $dest | Out-Null
 Copy-Item $dll (Join-Path $dest 'opencad.plan2dxf-windows-x86_64.dll') -Force
 Copy-Item (Join-Path $root 'plugin\plugin.toml') $dest -Force
+# The model that reads the words of scans (CC BY-SA 4.0, see models\LICENSE.md).
+Copy-Item (Join-Path $root 'models\text-recognition.onnx') $dest -Force
+Copy-Item (Join-Path $root 'models\LICENSE.md') (Join-Path $dest 'LICENSE-models.md') -Force
 Set-Content -Path (Join-Path $dest '.source_repo') -Value 'Macchecaspita/opencad-plan2dxf' -NoNewline
 Get-ChildItem -Force $dest | Format-Table Name, Length, LastWriteTime
 Write-Host "Plan2DXF installato in $dest"

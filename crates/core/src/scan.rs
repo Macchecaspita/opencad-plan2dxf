@@ -751,7 +751,7 @@ fn join_pieces(pieces: Vec<Piece>, tol: f64, gap: f64) -> Vec<Piece> {
 /// 3. Thick parts (filled wall sections) become fills.
 /// 4. The rest is thinned to its middle line and followed: straight
 ///    pieces at any angle, with the width of the pen.
-pub fn vectorize(g: &Gray, dpi: f64) -> Scan {
+pub fn vectorize(g: &Gray, dpi: f64, reader: Option<&crate::ocr::Reader>) -> Scan {
     let ink0 = ink(g);
     // Less than 0.1° moves a line by under 2 px across a sheet: left as it is.
     let angle = Some(skew(&ink0)).filter(|a| a.abs() >= 0.1).unwrap_or(0.0);
@@ -893,6 +893,7 @@ pub fn vectorize(g: &Gray, dpi: f64) -> Scan {
         }
         out.raw.strokes.push(Stroke { pts: vec![to_mm(p.a), to_mm(p.b)], closed: false, width: p.w * mm, color: crate::pdf::BLACK, order: 0 });
     }
+    let mut ids = Vec::new();
     for (id, strokes) in word_strokes.into_iter().enumerate() {
         if strokes.is_empty() {
             continue;
@@ -904,9 +905,58 @@ pub fn vectorize(g: &Gray, dpi: f64) -> Scan {
                 hi = [hi[0].max(p[0]), hi[1].max(p[1])];
             }
         }
-        out.raw.words.push(Word { strokes, min: lo, max: hi, upright: upright[id] });
+        out.raw.words.push(Word { strokes, min: lo, max: hi, upright: upright[id], text: None, upward: false });
+        ids.push(id);
+    }
+    // 5. Reading the words, on the straightened picture.
+    if let Some(r) = reader.filter(|_| !ids.is_empty()) {
+        let mut boxes: Vec<Option<(usize, usize, usize, usize)>> = vec![None; upright.len()];
+        for (i, b) in blobs.iter().enumerate() {
+            if let Some(id) = word_of[i] {
+                let e = boxes[id].get_or_insert((b.x0, b.y0, b.x1, b.y1));
+                *e = (e.0.min(b.x0), e.1.min(b.y0), e.2.max(b.x1), e.3.max(b.y1));
+            }
+        }
+        let gray = rotate_gray(g, angle);
+        let asks: Vec<crate::ocr::Boxed> = ids
+            .iter()
+            .map(|&id| {
+                let (x0, y0, x1, y1) = boxes[id].unwrap_or_default();
+                crate::ocr::Boxed { x0: x0 as f32, y0: y0 as f32, x1: x1 as f32 + 1.0, y1: y1 as f32 + 1.0, upright: upright[id] }
+            })
+            .collect();
+        for (w, got) in out.raw.words.iter_mut().zip(r.read(&gray, &asks)) {
+            if let Some(got) = got {
+                w.text = Some(got.text);
+                w.upward = got.upward;
+            }
+        }
     }
     out
+}
+
+/// The grey picture turned as [`rotate`] turns the ink (paper all round).
+fn rotate_gray(g: &Gray, deg: f64) -> Gray {
+    if deg.abs() < 0.005 {
+        return g.clone();
+    }
+    let (s, c) = deg.to_radians().sin_cos();
+    let (w, h) = (g.w as f64, g.h as f64);
+    let nw = (w * c.abs() + h * s.abs()).ceil() as usize;
+    let nh = (w * s.abs() + h * c.abs()).ceil() as usize;
+    let (cx, cy, ncx, ncy) = (w / 2.0, h / 2.0, nw as f64 / 2.0, nh as f64 / 2.0);
+    let mut px = vec![255u8; nw * nh];
+    for y in 0..nh {
+        let dy = y as f64 + 0.5 - ncy;
+        for x in 0..nw {
+            let dx = x as f64 + 0.5 - ncx;
+            let (sx, sy) = (cx + dx * c - dy * s, cy + dx * s + dy * c);
+            if sx >= 0.0 && sy >= 0.0 && sx < w && sy < h {
+                px[y * nw + x] = g.px[sy as usize * g.w + sx as usize];
+            }
+        }
+    }
+    Gray { w: nw, h: nh, px }
 }
 
 #[cfg(test)]
@@ -983,7 +1033,7 @@ mod tests {
     fn thin_lines_and_thick_walls() {
         // 300 dpi: a 0.25 mm line (3 px) and a 3 mm wall (35 px), 100 mm long.
         let g = sheet(1400, 600, &[(100, 100, 1181, 3), (100, 300, 1181, 35), (100, 100, 3, 235)]);
-        let Scan { raw, angle, .. } = vectorize(&g, 300.0);
+        let Scan { raw, angle, .. } = vectorize(&g, 300.0, None);
         assert!(angle.abs() < 0.05, "{angle}");
         assert_eq!(raw.fills.len(), 1, "{:?}", raw.fills);
         assert_eq!(raw.strokes.len(), 2, "{:?}", raw.strokes);

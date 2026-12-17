@@ -15,6 +15,11 @@ lopdf = { version = "0.48", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tiff"] }
 # Black and white scans inside PDFs (CCITT fax G3/G4).
 fax = "0.3"
+# Reading the words of a scan (OCR), in pure Rust: also in the browser.
+# The trained models are not part of the engine: they are loaded at run time.
+ocrs = { version = "0.14", default-features = false, features = ["onnx"] }
+rten = { version = "0.28", default-features = false, features = ["onnx_format"] }
+rten-imageproc = "0.28"
 
 [dev-dependencies]
 # Only to check that the DXF written is read back by a CAD library (the one

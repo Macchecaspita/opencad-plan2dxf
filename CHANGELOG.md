@@ -1,5 +1,13 @@
 # Novità
 
+## [0.6.0]
+
+Lettura dei valori delle quote nelle scansioni (OCR).
+
+- Ogni parola trovata nella scansione viene letta con il modello di riconoscimento di ocrs, anche se scritta in verticale.
+- I valori letti ("m.4,30", "40"…) diventano testi sul layer QUOTE e quote vere: danno la scala del disegno (anche di una fotocopia ridotta) e le misure a cui adattarlo. Quelle che non tornano vanno su QUOTE_DA_VERIFICARE.
+- Il modello (`models/text-recognition.onnx`, CC BY-SA 4.0) viene caricato all'avvio: dalla riga di comando (opzione `--modello`, o cercato nella cartella `models`), dal plugin (installato accanto a esso) e dalla pagina web (scaricato la prima volta).
+
 ## [0.5.0]
 
 Scansioni molto più pulite.

@@ -6,3 +6,4 @@
 *.dxf
 !tests/fixtures/*.dxf
 /.claude
+/web/models

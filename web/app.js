@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The page: picks a file, runs the engine (WebAssembly) and shows the result.
-import init, { convert, pages, version } from "./pkg/plan2dxf_web.js";
+import init, { convert, pages, version, load_reader } from "./pkg/plan2dxf_web.js";
 
 const LAYERS = {
   MURI: { color: "#1d1d1b", width: 2, label: "Muri" },
@@ -186,6 +186,12 @@ function layerToggles() {
 
 async function main() {
   await init();
+  // The model that reads the words of scans (about 10 MB, kept by the
+  // browser after the first time). Without it scans still convert.
+  fetch("models/text-recognition.onnx")
+    .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(r.status)))
+    .then((b) => load_reader(new Uint8Array(b)))
+    .catch(() => console.warn("Modello per la lettura delle scritte non disponibile."));
   $("version").textContent = version();
   layerToggles();
   $("file").addEventListener("change", (e) => e.target.files[0] && load(e.target.files[0]));

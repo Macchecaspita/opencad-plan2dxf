@@ -22,6 +22,9 @@ Uso:
   --solo-scala    porta il disegno in scala senza adattarlo alle quote
   --dpi           risoluzione della scansione (predefinita: quella scritta nel
                   file, altrimenti 300)
+  --modello       file text-recognition.onnx per leggere le scritte delle
+                  scansioni (predefinito: cercato nella cartella models/
+                  accanto al programma o nella cartella corrente)
 
 Il DXF è in millimetri reali. Le quote che il disegno non riesce a rispettare
 finiscono sul layer QUOTE_DA_VERIFICARE e vengono elencate qui.
@@ -32,6 +35,7 @@ fn main() -> ExitCode {
     let mut input: Option<PathBuf> = None;
     let mut output: Option<PathBuf> = None;
     let mut opt = Options::default();
+    let mut model: Option<PathBuf> = None;
     while let Some(a) = args.next() {
         match a.as_str() {
             "-h" | "--help" | "--aiuto" => {
@@ -60,6 +64,7 @@ fn main() -> ExitCode {
                 Some(d) if d > 0.0 => opt.dpi = Some(d),
                 _ => return fail("--dpi vuole un numero maggiore di zero"),
             },
+            "--modello" | "--model" => model = args.next().map(PathBuf::from),
             _ if a.starts_with('-') => return fail(&format!("opzione sconosciuta: {a}")),
             _ => input = Some(PathBuf::from(a)),
         }
@@ -72,6 +77,21 @@ fn main() -> ExitCode {
         Ok(b) => b,
         Err(e) => return fail(&format!("{}: {e}", input.display())),
     };
+    // The reading model: given, or next to the program, or here.
+    let model = model.or_else(|| {
+        let exe = std::env::current_exe().ok()?;
+        let dir = exe.parent()?;
+        [dir.join("models"), dir.to_path_buf(), PathBuf::from("models")]
+            .into_iter()
+            .map(|d| d.join(plan2dxf_core::ocr::MODEL_FILE))
+            .find(|p| p.is_file())
+    });
+    if let Some(m) = model {
+        match std::fs::read(&m).map_err(|e| e.to_string()).and_then(plan2dxf_core::ocr::Reader::new) {
+            Ok(r) => opt.reader = Some(std::sync::Arc::new(r)),
+            Err(e) => eprintln!("  modello {} non caricato: {e}", m.display()),
+        }
+    }
     let (dxf, d) = match to_dxf(&bytes, &opt) {
         Ok(r) => r,
         Err(e) => return fail(&e.to_string()),
