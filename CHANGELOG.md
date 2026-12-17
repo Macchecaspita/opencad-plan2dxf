@@ -1,5 +1,46 @@
 # Novità
 
+## [0.12.0]
+
+- Programma Plan2DXF in quattro passi (pagina web e file unico `plan2dxf.html`, anche senza internet): apri, parte da ricalcare, quote proposte da confermare una per una (valore da correggere, estremi da trascinare, misura di controllo alla scala delle altre, catene che non tornano segnalate, quote aggiunte a mano, lavoro salvato e ripreso), risultato a confronto con l'originale ed esportazione.
+- Motore diviso in due fasi: lettura del foglio con le quote proposte, poi completamento con le quote confermate.
+- File `.p2d` e comando P2DXF (`cad/plan2dxf.lsp`) per ProgeCAD e CMS IntelliCAD: linee e testi sui loro layer, quote fatte dal CAD con lo stile di quota corrente. P2DXF_APRI apre il programma.
+- Riga di comando: `-o disegno.p2d` scrive il file per ProgeCAD e IntelliCAD.
+
+## [0.11.0]
+
+- Scansioni: gli spessori dei muri scritti in centimetri dentro il muro (10, 15, 40), accanto alla linea di quota interrotta, diventano quote della catena; un valore letto male («17», «47», «110») viene corretto con la misura tra le facce del muro.
+- Una quota si aggancia alla faccia lunga dell'edificio piuttosto che a un gradino o a un pianerottolo vicino; dopo la correzione degli spessori le quote tornano sulle facce dei muri.
+- Le catene di quote la cui somma non torna col totale vengono segnalate nelle note e il totale va sul layer QUOTE_DA_VERIFICARE.
+- Plugin: Impara legge lo stile delle quote del disegno corretto (per esempio HAWKE) e le importazioni lo usano, ricreandolo se il disegno non lo ha.
+- Plugin: tutte le quote lette diventano quote del CAD; i tratti, i trattini e i valori della scansione non vengono più inseriti. Le quote che non tornano stanno sul layer QUOTE_DA_VERIFICARE e mostrano la misura del disegno con il valore scritto, per esempio «4,59 (scritto 1,40)».
+
+## [0.10.2]
+
+- Scansioni: le estremità delle quote vengono portate sulla faccia del muro a cui si riferiscono, così il muro misura esattamente quanto dice la quota (prima a mano mancavano 1–2 mm sulla carta, 10–20 cm reali).
+- Gli angoli dei muri tagliati di sbieco dalla scansione vengono rifatti a squadra.
+- Le facce esterne dei muri rimaste su ALTRO o su QUOTE tornano su MURI.
+
+## [0.10.1]
+
+- Scansioni: le testate dei muri alle aperture vengono allineate e chiuse con la loro linea, come in un disegno CAD.
+- Quanto imparato non toglie mai una linea che ne unisce altre due (una testata, uno stipite).
+- Plugin: una quota che il disegno non riesce a far tornare resta solo come testo rosso da verificare, non diventa una quota del CAD con un'altra misura.
+- Plugin: Impara dice quando comincia e quando ha finito.
+
+## [0.10.0]
+
+- Addestramento: il comando **Impara** (`P2D_IMPARA`) confronta il disegno aperto, corretto o ridisegnato da te, con il foglio da cui è stato fatto. Le piante vengono ritrovate e sovrapposte; il plugin impara i tuoi nomi dei layer, la tua unità, gli spessori dei tuoi muri e, linea per linea, su quale layer metti le linee che riconosce e quali togli. Tutto resta sul computer, nel file `profilo.txt` accanto al plugin; le importazioni successive lo usano. **Dimentica** (`P2D_DIMENTICA`) lo cancella. Riga di comando: `--profilo`.
+- Spessori dei muri presi dai valori scritti sulla tavola (multipli di 5 cm), altrimenti 10, 15, 20, 30, 40, 50, 60 cm.
+- Nuovi layer: «Muri sottili» (muri fino a 15 cm) e «SCALE» (i gradini).
+- Disegno in metri: predefinito nel plugin, `--metri` dalla riga di comando.
+- Plugin: le quote diventano quote del CAD (stile PLAN2DXF, trattini obliqui, valore in metri con la virgola) al posto di linee e testi.
+
+## [0.9.0]
+
+- Scansioni, controlli "da geometra": una quota che non torna con il disegno viene riletta negli altri modi in cui la lettura può aver sbagliato (un "1" che è il trattino della quota, cifre che si somigliano, virgola fuori posto). Si prende la lettura che torna con il disegno o che fa tornare la catena di quote con il suo totale. Le quote rilette sono elencate nelle note.
+- Scansioni: i muri poco più spessi o sottili di quelli consueti (12, 25, 30, 40 cm…) vengono portati allo spessore consueto, spostando la faccia che nessuna quota tiene ferma.
+
 ## [0.8.0]
 
 - Scansioni: molto meno rumore. Tolti i frammenti isolati, i riccioli della penna e gli smussi negli angoli dei muri; i pezzi di un muro rimasti su ALTRO uniti al muro; ogni linea che finisce vicino a un'altra la tocca esattamente (solo linee, nessuna polilinea).

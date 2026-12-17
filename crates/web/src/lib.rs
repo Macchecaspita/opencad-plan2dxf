@@ -22,6 +22,7 @@ pub fn load_reader(model: Vec<u8>) -> std::result::Result<(), JsError> {
 #[wasm_bindgen]
 pub struct Result {
     dxf: String,
+    cad: String,
     preview: String,
 }
 
@@ -31,6 +32,12 @@ impl Result {
     #[wasm_bindgen(getter)]
     pub fn dxf(&self) -> String {
         self.dxf.clone()
+    }
+
+    /// The drawing for ProgeCAD and IntelliCAD (command P2DXF).
+    #[wasm_bindgen(getter)]
+    pub fn cad(&self) -> String {
+        self.cad.clone()
     }
 
     /// JSON for the preview: `{lines: [[x1,y1,x2,y2,layer]…],
@@ -47,9 +54,78 @@ impl Result {
 /// `dpi` 0: the resolution written in a scan (300 if it does not say).
 #[wasm_bindgen]
 pub fn convert(bytes: &[u8], page: usize, scale: f64, unit: &str, adjust: bool, dpi: f64) -> std::result::Result<Result, JsError> {
-    let opt = Options { page, scale: (scale > 0.0).then_some(scale), unit: Unit::parse(unit), adjust, dpi: (dpi > 0.0).then_some(dpi), reader: READER.with(|c| c.borrow().clone()) };
+    let opt = Options { page, scale: (scale > 0.0).then_some(scale), unit: Unit::parse(unit), adjust, dpi: (dpi > 0.0).then_some(dpi), reader: READER.with(|c| c.borrow().clone()), metres: false, profile: None };
     let (dxf, d) = to_dxf(bytes, &opt).map_err(|e| JsError::new(&e.to_string()))?;
-    Ok(Result { dxf, preview: preview_json(&d) })
+    Ok(Result { dxf, cad: plan2dxf_core::cad::write(&d), preview: preview_json(&d) })
+}
+
+thread_local! {
+    /// The sheet being worked on in the guided steps.
+    static SHEET: std::cell::RefCell<Option<plan2dxf_core::Sheet>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Reads page `page` of the file and keeps it for the guided steps. Returns
+/// JSON: `{lines: [[x1,y1,x2,y2,layer]…], texts: […], proposals: [[ax,ay,bx,by,value,text,check]…],
+/// notes: […], bounds: [x0,y0,x1,y1], backdrop: [x0,y0,x1,y1] or null}`, all on
+/// the paper in mm.
+#[wasm_bindgen]
+pub fn read_sheet(bytes: &[u8], page: usize, dpi: f64) -> std::result::Result<String, JsError> {
+    let opt = Options { page, dpi: (dpi > 0.0).then_some(dpi), reader: READER.with(|c| c.borrow().clone()), ..Options::default() };
+    let s = plan2dxf_core::sheet(bytes, &opt).map_err(|e| JsError::new(&e.to_string()))?;
+    let d = &s.drawing;
+    let lines: Vec<String> = d.lines.iter().map(|l| format!("[{},{},{},{},{}]", num(l.a[0]), num(l.a[1]), num(l.b[0]), num(l.b[1]), esc(l.layer.name()))).collect();
+    let texts: Vec<String> = d
+        .texts
+        .iter()
+        .map(|t| format!("[{},{},{},{},{},{}]", num(t.at[0]), num(t.at[1]), num(t.height), num(t.angle), esc(&t.value), esc(t.layer.name())))
+        .collect();
+    let proposals: Vec<String> = d
+        .dimensions
+        .iter()
+        .map(|m| {
+            let shown = d.texts.get(m.label).map_or(String::new(), |t| t.value.clone());
+            format!("[{},{},{},{},{},{}]", num(m.a[0]), num(m.a[1]), num(m.b[0]), num(m.b[1]), num(m.value), esc(&shown))
+        })
+        .collect();
+    let notes: Vec<String> = d.notes.iter().map(|n| esc(n)).collect();
+    let (lo, hi) = d.bounds().unwrap_or(([0.0, 0.0], [100.0, 100.0]));
+    let backdrop = s.backdrop.as_ref().map_or("null".to_string(), |b| format!("[{},{},{},{}]", num(b.rect[0]), num(b.rect[1]), num(b.rect[2]), num(b.rect[3])));
+    let json = format!(
+        "{{\"lines\":[{}],\"texts\":[{}],\"proposals\":[{}],\"notes\":[{}],\"bounds\":[{},{},{},{}],\"backdrop\":{}}}",
+        lines.join(","),
+        texts.join(","),
+        proposals.join(","),
+        notes.join(","),
+        num(lo[0]),
+        num(lo[1]),
+        num(hi[0]),
+        num(hi[1]),
+        backdrop
+    );
+    SHEET.with(|c| *c.borrow_mut() = Some(s));
+    Ok(json)
+}
+
+/// The sheet straightened, as a PNG, to lay under the drawing (empty if none).
+#[wasm_bindgen]
+pub fn sheet_backdrop() -> Vec<u8> {
+    SHEET.with(|c| c.borrow().as_ref().and_then(|s| s.backdrop.as_ref()).map(|b| b.png.clone()).unwrap_or_default())
+}
+
+/// The sheet read by [`read_sheet`] at real size, with the dimensions the
+/// user confirmed: `given` is numbers five by five (ax ay bx by value-in-m),
+/// `crop` four (x0 y0 x1 y1) or none. `metres`: the drawing in metres.
+#[wasm_bindgen]
+pub fn finish_sheet(given: &[f64], crop: &[f64], scale: f64, metres: bool) -> std::result::Result<Result, JsError> {
+    let given: Vec<plan2dxf_core::Given> = given.chunks_exact(5).map(|g| plan2dxf_core::Given { a: [g[0], g[1]], b: [g[2], g[3]], value: g[4] }).collect();
+    let crop = (crop.len() == 4).then(|| [crop[0], crop[1], crop[2], crop[3]]);
+    let opt = Options { scale: (scale > 0.0).then_some(scale), metres, ..Options::default() };
+    SHEET.with(|c| {
+        let c = c.borrow();
+        let s = c.as_ref().ok_or_else(|| JsError::new("nessun foglio letto"))?;
+        let d = plan2dxf_core::finish(s, &given, crop, &opt);
+        Ok(Result { dxf: plan2dxf_core::dxf::write(&d), cad: plan2dxf_core::cad::write(&d), preview: preview_json(&d) })
+    })
 }
 
 /// How many pages a PDF has.

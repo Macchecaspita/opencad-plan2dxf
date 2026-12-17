@@ -402,6 +402,37 @@ pub struct Scan {
     pub angle: f64,
     /// Stamps, photographs and blots left out.
     pub blots: usize,
+    /// The sheet straightened, to lay under the drawing.
+    pub backdrop: Option<crate::Backdrop>,
+}
+
+/// The ink straightened as a PNG in grey (ink black on white), at most
+/// `MAX` pixels on its longer side, and the rectangle it covers on the paper.
+fn backdrop(ink: &Ink, mm: f64) -> Option<crate::Backdrop> {
+    const MAX: usize = 2400;
+    let step = ink.w.max(ink.h).div_ceil(MAX).max(1);
+    let (w, h) = (ink.w.div_ceil(step), ink.h.div_ceil(step));
+    let mut px = vec![255u8; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            // Ink anywhere in the cell: the cell is ink.
+            let mut any = false;
+            'cell: for yy in y * step..((y + 1) * step).min(ink.h) {
+                for xx in x * step..((x + 1) * step).min(ink.w) {
+                    if ink.at(xx, yy) {
+                        any = true;
+                        break 'cell;
+                    }
+                }
+            }
+            if any {
+                px[y * w + x] = 0;
+            }
+        }
+    }
+    let mut png = Vec::new();
+    image::ImageEncoder::write_image(image::codecs::png::PngEncoder::new(&mut png), &px, w as u32, h as u32, image::ExtendedColorType::L8).ok()?;
+    Some(crate::Backdrop { png, rect: [0.0, 0.0, ink.w as f64 * mm, ink.h as f64 * mm] })
 }
 
 /// A piece of ink all in one: its box, its pixels and how many of them
@@ -760,7 +791,7 @@ pub fn vectorize(g: &Gray, dpi: f64, reader: Option<&crate::ocr::Reader>) -> Sca
     let mm = 25.4 / dpi;
     let (w, h) = (ink.w, ink.h);
     let to_mm = |p: [f64; 2]| -> P2 { [p[0] * mm, (h as f64 - p[1]) * mm] };
-    let mut out = Scan { raw: Raw { size: [w as f64 * mm, h as f64 * mm], scanned: true, ..Raw::default() }, angle, blots: 0 };
+    let mut out = Scan { raw: Raw { size: [w as f64 * mm, h as f64 * mm], scanned: true, ..Raw::default() }, angle, blots: 0, backdrop: backdrop(&ink, mm) };
 
     // 1–2. Pieces: dust, blots, letters.
     let (label, blobs) = blobs(&ink);

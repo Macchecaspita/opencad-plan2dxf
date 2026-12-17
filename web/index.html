@@ -8,51 +8,123 @@
 </head>
 <body>
 <header>
-  <h1>Plan2DXF</h1>
-  <p class="sub">Dal disegno architettonico al DXF, con muri, quote e retini sui loro layer.
-    Il file resta sul tuo computer: la conversione avviene nel browser.</p>
+  <div class="brand">
+    <h1>Plan2DXF</h1>
+    <p class="sub">Dalla scansione o dal PDF al DXF, con le misure che confermi tu. Il file resta sul tuo computer.</p>
+  </div>
+  <nav class="steps" id="steps">
+    <button data-step="1" class="on">1 · Apri</button>
+    <button data-step="2" disabled>2 · Zona</button>
+    <button data-step="3" disabled>3 · Quote</button>
+    <button data-step="4" disabled>4 · Risultato</button>
+  </nav>
 </header>
 
 <main>
-  <section class="controls">
-    <label class="drop" id="drop">
-      <input type="file" id="file" accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff">
-      <span id="dropText">Trascina qui un PDF o una scansione (JPG, PNG, TIFF), oppure fai clic per sceglierlo</span>
-    </label>
-    <div class="row">
-      <label>Pagina <select id="page" disabled><option>1</option></select></label>
-      <label>Scala 1: <input id="scale" type="number" min="1" step="any" placeholder="auto"></label>
-      <label>Quote in <select id="unit">
-        <option value="">auto</option><option value="m">m</option><option value="cm">cm</option><option value="mm">mm</option>
-      </select></label>
-    </div>
-    <div class="row">
-      <label>Scansione a <input id="dpi" type="number" min="30" step="any" placeholder="auto"> dpi</label>
-    </div>
-    <div class="row">
-      <label class="check"><input id="adjust" type="checkbox" checked> Adatta il disegno alle quote</label>
-    </div>
-    <div class="row">
-      <button id="convert" disabled>Converti</button>
-      <button id="download" disabled>Scarica DXF</button>
-    </div>
-    <p class="hint">Lascia vuota la scala e «auto» l'unità: le ricava dai valori delle quote.</p>
-    <div id="status" role="status"></div>
-    <ul id="notes"></ul>
-    <ul id="conflicts"></ul>
-  </section>
+  <aside class="panel">
+    <!-- 1. Open -->
+    <section data-panel="1">
+      <h2>Apri un disegno</h2>
+      <label class="drop" id="drop">
+        <input type="file" id="file" accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff">
+        <span id="dropText">Trascina qui una scansione (JPG, PNG, TIFF) o un PDF, oppure fai clic per sceglierlo</span>
+      </label>
+      <div class="row">
+        <label>Foglio <select id="page" disabled><option>1</option></select></label>
+        <label>Scansione a <input id="dpi" type="number" min="30" step="any" placeholder="auto"> dpi</label>
+      </div>
+      <div class="row">
+        <button id="read" disabled>Leggi il foglio →</button>
+      </div>
+      <p class="hint">Il foglio viene raddrizzato e ridisegnato; le quote trovate ti vengono proposte una per una al passo 3.</p>
+      <details>
+        <summary>Conversione automatica, senza conferma delle quote</summary>
+        <div class="row">
+          <label>Scala 1: <input id="scale" type="number" min="1" step="any" placeholder="auto"></label>
+          <button id="auto" class="ghost" disabled>Converti subito</button>
+        </div>
+      </details>
+    </section>
+
+    <!-- 2. Area -->
+    <section data-panel="2" hidden>
+      <h2>Parte da ricalcare</h2>
+      <div class="choice">
+        <label><input type="radio" name="area" value="all" checked> Tutto il foglio</label>
+        <label><input type="radio" name="area" value="box"> Indica due angoli sul disegno</label>
+      </div>
+      <p class="hint" id="areaHint">Per un foglio con più piante, cartiglio e timbri scegli solo la pianta che ti serve.</p>
+      <div class="row"><button id="toDims">Avanti: le quote →</button></div>
+    </section>
+
+    <!-- 3. Dimensions -->
+    <section data-panel="3" hidden>
+      <h2>Quote</h2>
+      <p class="count" id="dimCount"></p>
+      <div class="card" id="dimCard">
+        <div class="dimTitle" id="dimTitle"></div>
+        <label class="value">Misura in metri
+          <input id="dimValue" inputmode="decimal" autocomplete="off">
+        </label>
+        <p class="measure" id="dimMeasure"></p>
+        <div class="row">
+          <button id="dimOk">Conferma ↵</button>
+          <button id="dimSkip" class="ghost">Scarta</button>
+          <button id="dimBack" class="ghost">‹ Indietro</button>
+        </div>
+      </div>
+      <div class="row">
+        <button id="dimAdd" class="ghost">+ Aggiungi una quota</button>
+      </div>
+      <p class="hint" id="dimHint">Controlla il valore sulla scansione: correggilo se è letto male, poi Invio. Se la quota non parte e non arriva dove deve, trascina i suoi estremi (cerchietti). Una quota che non serve: Scarta.</p>
+      <ul class="warn" id="chains"></ul>
+      <div class="row">
+        <button id="toResult">Calcola il disegno →</button>
+      </div>
+      <div class="row small">
+        <button id="saveDims" class="link">Salva le quote</button>
+        <label class="link">Riprendi quote salvate<input type="file" id="loadDims" accept=".json" hidden></label>
+      </div>
+    </section>
+
+    <!-- 4. Result -->
+    <section data-panel="4" hidden>
+      <h2>Risultato</h2>
+      <div class="row">
+        <label class="check"><input id="metres" type="checkbox" checked> Disegno in metri</label>
+      </div>
+      <div id="status" role="status"></div>
+      <ul class="warn" id="conflicts"></ul>
+      <details open><summary>Note</summary><ul id="notes"></ul></details>
+      <div class="row">
+        <button id="download">Scarica DXF</button>
+        <button id="downloadCad" class="ghost">Per ProgeCAD / IntelliCAD (.p2d)</button>
+      </div>
+      <p class="hint">Il file .p2d si inserisce con il comando P2DXF del file plan2dxf.lsp: le quote vengono disegnate dal CAD con il tuo stile di quota.</p>
+    </section>
+
+    <div id="busy" hidden>Elaborazione in corso…</div>
+    <p class="error" id="error"></p>
+  </aside>
 
   <section class="view">
-    <div class="layers" id="layers"></div>
-    <label class="check"><input id="own-colours" type="checkbox" checked> Colori e spessori del disegno (altrimenti i colori dei layer)</label>
-    <canvas id="canvas" width="1200" height="800" aria-label="Anteprima del disegno"></canvas>
+    <div class="toolbar">
+      <div class="show" id="show">
+        <label><input type="radio" name="show" value="both" checked> Confronto con l'originale</label>
+        <label><input type="radio" name="show" value="drawing"> Solo ricalco</label>
+        <label><input type="radio" name="show" value="scan"> Solo originale</label>
+      </div>
+      <button id="fit" class="ghost small">Inquadra</button>
+    </div>
+    <canvas id="canvas" aria-label="Disegno"></canvas>
+    <p class="mouse">Rotellina: zoom · Tasto centrale premuto: sposta · Tasto destro: annulla l'ultima scelta</p>
   </section>
 </main>
 
 <footer>
-  Plan2DXF <span id="version"></span> · motore in Rust/WebAssembly ·
+  Plan2DXF <span id="version"></span> · motore in Rust/WebAssembly · funziona anche senza internet ·
   <a href="https://github.com/Macchecaspita/opencad-plan2dxf">codice sorgente</a> ·
-  disponibile anche come plugin per Open CAD Studio
+  plugin per Open CAD Studio, comando P2DXF per ProgeCAD e IntelliCAD
 </footer>
 
 <script type="module" src="app.js"></script>

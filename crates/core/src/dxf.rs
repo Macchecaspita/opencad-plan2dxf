@@ -270,8 +270,16 @@ pub fn write(d: &Drawing) -> String {
     }
     pair(o, 0, "ENDTAB");
 
-    table(o, "LAYER", LAYERS, Layer::ALL.len() + 1);
-    let layers = std::iter::once(("0", 7, LAYER_0)).chain(Layer::ALL.iter().enumerate().map(|(i, l)| (l.name(), l.aci(), FIRST_LAYER + i as u32)));
+    // One record for each name (two layers may have the same user's name).
+    let mut named: Vec<(String, i16, u32)> = vec![("0".to_string(), 7, LAYER_0)];
+    for (i, l) in Layer::ALL.iter().enumerate() {
+        let n = d.layer_name(*l);
+        if !named.iter().any(|x| x.0 == n) {
+            named.push((n, l.aci(), FIRST_LAYER + i as u32));
+        }
+    }
+    table(o, "LAYER", LAYERS, named.len());
+    let layers = named.iter().map(|(n, c, h)| (n.as_str(), *c, *h));
     for (name, colour, handle) in layers {
         record(o, "LAYER", handle, LAYERS, "AcDbLayerTableRecord");
         pair(o, 2, name);
@@ -368,7 +376,7 @@ pub fn write(d: &Drawing) -> String {
         next += 1;
         owner(o, MODEL_RECORD);
         pair(o, 100, "AcDbEntity");
-        pair(o, 8, layer.name());
+        pair(o, 8, d.layer_name(layer));
     };
     // Fills first: the lines are drawn over them.
     for hatch in &d.hatches {

@@ -36,10 +36,14 @@ pub enum Layer {
     Hatches,
     /// The values of the dimensions the drawing could not be made to match.
     Check,
+    /// Thin walls (partitions up to 15 cm), in scans.
+    ThinWalls,
+    /// The steps of the stairs, in scans.
+    Stairs,
 }
 
 impl Layer {
-    pub const ALL: [Layer; 6] = [Layer::Walls, Layer::Dimensions, Layer::Texts, Layer::Other, Layer::Hatches, Layer::Check];
+    pub const ALL: [Layer; 8] = [Layer::Walls, Layer::Dimensions, Layer::Texts, Layer::Other, Layer::Hatches, Layer::Check, Layer::ThinWalls, Layer::Stairs];
 
     /// The layer's name in the DXF.
     pub fn name(self) -> &'static str {
@@ -50,6 +54,8 @@ impl Layer {
             Layer::Other => "ALTRO",
             Layer::Hatches => "RETINI",
             Layer::Check => "QUOTE_DA_VERIFICARE",
+            Layer::ThinWalls => "Muri sottili",
+            Layer::Stairs => "SCALE",
         }
     }
 
@@ -62,6 +68,8 @@ impl Layer {
             Layer::Other => 8,
             Layer::Hatches => 9,
             Layer::Check => 1,
+            Layer::ThinWalls => 7,
+            Layer::Stairs => 4,
         }
     }
 }
@@ -181,6 +189,8 @@ pub struct Report {
     pub fitted: usize,
     /// The dimensions that do not match, after the adjustment.
     pub conflicts: Vec<Conflict>,
+    /// The drawing is in metres (otherwise millimetres).
+    pub in_metres: bool,
 }
 
 impl Report {
@@ -212,9 +222,16 @@ pub struct Drawing {
     /// Notes for the user (what could not be read, and why).
     pub notes: Vec<String>,
     pub report: Report,
+    /// The user's names of the layers (learnt), in place of ours.
+    pub names: Vec<(Layer, String)>,
 }
 
 impl Drawing {
+    /// The name of `layer` in this drawing: the user's, if learnt.
+    pub fn layer_name(&self, layer: Layer) -> String {
+        self.names.iter().find(|(l, _)| *l == layer).map_or_else(|| layer.name().to_string(), |(_, n)| n.clone())
+    }
+
     /// Lowest and highest corner of everything, if there is anything.
     pub fn bounds(&self) -> Option<(P2, P2)> {
         let pts = self

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! `plan2dxf disegno.pdf [-o disegno.dxf] [--pagina N] [--scala 100] [--unita m] [--solo-scala] [--dpi 300]`
+//! `plan2dxf disegno.pdf [-o disegno.dxf] [--pagina N] [--scala 100] [--unita m] [--solo-scala] [--metri] [--dpi 300]`
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -10,16 +10,19 @@ const HELP: &str = "\
 Plan2DXF — dal disegno architettonico al DXF, con muri e quote sui loro layer.
 
 Uso:
-  plan2dxf <file> [-o <uscita.dxf>] [--pagina N] [--scala S] [--unita U] [--solo-scala] [--dpi D]
+  plan2dxf <file> [-o <uscita.dxf>] [--pagina N] [--scala S] [--unita U] [--solo-scala] [--metri] [--profilo F] [--dpi D]
 
   <file>          PDF vettoriale, PDF scansionato, JPG, PNG o TIFF
-  -o, --output    file DXF da scrivere (predefinito: stesso nome, estensione .dxf)
+  -o, --output    file DXF da scrivere (predefinito: stesso nome, estensione .dxf);
+                  con estensione .p2d: il file per il comando P2DXF di ProgeCAD e IntelliCAD
   -p, --pagina    pagina del PDF, da 1 (predefinita: 1)
   -s, --scala     scala del disegno, per esempio 100 per 1:100
                   (predefinita: ricavata dai valori delle quote)
   -u, --unita     unità dei valori delle quote: m, cm o mm
                   (predefinita: ricavata dai valori)
   --solo-scala    porta il disegno in scala senza adattarlo alle quote
+  --metri         disegno in metri invece che in millimetri
+  --profilo F     usa quanto imparato dai disegni corretti (il profilo.txt del plugin)
   --dpi           risoluzione della scansione (predefinita: quella scritta nel
                   file, altrimenti 300)
   --modello       file text-recognition.onnx per leggere le scritte delle
@@ -60,6 +63,11 @@ fn main() -> ExitCode {
                 None => return fail("--unita vuole m, cm o mm"),
             },
             "--solo-scala" | "--scale-only" => opt.adjust = false,
+            "--metri" | "--metres" => opt.metres = true,
+            "--profilo" | "--profile" => match args.next().and_then(|f| std::fs::read_to_string(f).ok()) {
+                Some(t) => opt.profile = Some(std::sync::Arc::new(plan2dxf_core::learn::Profile::from_text(&t))),
+                None => return fail("--profilo vuole il file di quanto imparato (profilo.txt)"),
+            },
             "--dpi" => match args.next().and_then(|v| v.replace(',', ".").parse::<f64>().ok()) {
                 Some(d) if d > 0.0 => opt.dpi = Some(d),
                 _ => return fail("--dpi vuole un numero maggiore di zero"),
@@ -97,6 +105,8 @@ fn main() -> ExitCode {
         Err(e) => return fail(&e.to_string()),
     };
     let output = output.unwrap_or_else(|| input.with_extension("dxf"));
+    let p2d = std::path::Path::new(&output).extension().is_some_and(|e| e.eq_ignore_ascii_case("p2d"));
+    let dxf = if p2d { plan2dxf_core::cad::write(&d) } else { dxf };
     if let Err(e) = std::fs::write(&output, dxf) {
         return fail(&format!("{}: {e}", output.display()));
     }

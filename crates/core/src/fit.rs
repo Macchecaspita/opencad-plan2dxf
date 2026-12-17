@@ -209,7 +209,14 @@ fn axis(d: &Dimension) -> Option<usize> {
 /// How much a value may differ from the drawing: the last digit written
 /// (1 cm for `3.45` m), at least 5 mm.
 fn tolerance(d: &Dimension, unit: Unit) -> f64 {
-    (unit.mm() * 10f64.powi(-(decimals(&d.text) as i32))).max(5.0)
+    let t = (unit.mm() * 10f64.powi(-(decimals(&d.text) as i32))).max(5.0);
+    // The thickness of a wall: by hand a centimetre or two off, set right
+    // afterwards with the faces of the walls.
+    if d.value * unit.mm() < 800.0 {
+        t.max(30.0)
+    } else {
+        t
+    }
 }
 
 /// Settings of [`apply`].
@@ -221,6 +228,8 @@ pub struct FitOptions {
     pub unit: Option<Unit>,
     /// Adjust the drawing to the values (otherwise only the scale).
     pub adjust: bool,
+    /// Read again the values that do not match their line (scans).
+    pub reread: bool,
 }
 
 /// Brings a drawing in paper millimetres to real millimetres.
@@ -237,9 +246,13 @@ pub fn apply(d: &mut Drawing, opt: FitOptions) {
     d.report.scale = scale;
     d.report.scale_found = found;
     d.report.unit = Some(unit);
+    let reread = if opt.reread { crate::rules::reread(&mut d.dimensions, &mut d.texts, scale, unit) } else { Vec::new() };
 
     // Too far from the scale of the others: not used.
     let trusted = |dm: &Dimension| ((dm.value * unit.mm()) / (paper_len(dm) * scale)).ln().abs() < OUTLIER;
+    // The thickness of a wall (under 80 cm): checked only by how far off
+    // it is (the faces of the walls are set to it afterwards).
+    let thin = |dm: &Dimension| dm.value * unit.mm() < 800.0;
     let mut excluded: Vec<bool> = d.dimensions.iter().map(|dm| !trusted(dm)).collect();
     let mut maps = [AxisMap::uniform(scale), AxisMap::uniform(scale)];
     if opt.adjust {
@@ -278,11 +291,13 @@ pub fn apply(d: &mut Drawing, opt: FitOptions) {
     d.transform(|p| [mx.map(p[0]), my.map(p[1])], k);
 
     d.report.fitted = if opt.adjust { d.dimensions.iter().zip(&excluded).filter(|(dm, ex)| !**ex && axis(dm).is_some()).count() } else { 0 };
+    let excluded: Vec<bool> = d.dimensions.iter().zip(excluded).map(|(dm, ex)| ex && !thin(dm)).collect();
     let mut conflicts = Vec::new();
     for (i, dm) in d.dimensions.iter().enumerate() {
         let expected = dm.value * unit.mm();
         let obtained = dist(dm.a, dm.b);
-        if excluded[i] || (obtained - expected).abs() > tolerance(dm, unit) {
+        let off = (obtained - expected).abs() > tolerance(dm, unit);
+        if if thin(dm) { off } else { excluded[i] || off } {
             let at = [(dm.a[0] + dm.b[0]) / 2.0, (dm.a[1] + dm.b[1]) / 2.0];
             conflicts.push((dm.label, Conflict { text: dm.text.clone(), expected, obtained, at, excluded: excluded[i] }));
         }
@@ -308,6 +323,10 @@ pub fn apply(d: &mut Drawing, opt: FitOptions) {
         n => note.push_str(&format!(" {n} quote da verificare, sul layer {}.", Layer::Check.name())),
     }
     d.notes.insert(0, note);
+    if !reread.is_empty() {
+        let list: Vec<String> = reread.iter().map(|(a, b)| format!("«{a}» → «{b}»")).collect();
+        d.notes.insert(1, format!("Quote rilette perché non tornavano con il disegno o con la loro catena: {}.", list.join(", ")));
+    }
 }
 
 fn fmt_scale(s: f64) -> String {

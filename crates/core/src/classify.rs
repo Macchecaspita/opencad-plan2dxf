@@ -663,7 +663,112 @@ fn dimensions_from_words(segs: &mut Vec<Seg>, words: &[crate::pdf::Word], lines:
         d.dimensions.push(Dimension { a: ea, b: eb, text: format!("{value}"), value, label });
         used.push(c.k);
     }
+    // The thickness of the walls, in centimetres, written inside the wall
+    // beside the dimension line (not on it): the stretch of the line between
+    // the two faces the value sits between.
+    let Some(scale) = scale.filter(|_| metres) else { return used };
+    for (k, wd) in words.iter().enumerate() {
+        if used.contains(&k) {
+            continue;
+        }
+        let Some(text) = wd.text.as_deref() else { continue };
+        let Some((v, false)) = scan_value(text) else { continue };
+        if v.fract() != 0.0 || !(5.0..=200.0).contains(&v) {
+            continue;
+        }
+        let th = if wd.upright { wd.max[0] - wd.min[0] } else { wd.max[1] - wd.min[1] };
+        let c = [(wd.min[0] + wd.max[0]) / 2.0, (wd.min[1] + wd.max[1]) / 2.0];
+        let dir = if wd.upright { [0.0, 1.0] } else { [1.0, 0.0] };
+        // The dimension line it belongs to, in line with the word beside it
+        // (by hand broken at the wall, where the value is written).
+        let along = |p: P2| dot(p, dir);
+        let across = |p: P2| cross(dir, p);
+        let Some(x0) = segs
+            .iter()
+            .filter(|s| s.layer == Layer::Dimensions && (across(s.a) - across(s.b)).abs() < 0.3 && dist(s.a, s.b) > th)
+            .filter(|s| {
+                let (p, q) = (along(s.a).min(along(s.b)), along(s.a).max(along(s.b)));
+                along(c) > p - 4.0 * th && along(c) < q + 4.0 * th
+            })
+            .map(|s| across(s.a))
+            .filter(|x| (x - across(c)).abs() < 2.5 * th)
+            .min_by(|p, q| (p - across(c)).abs().total_cmp(&(q - across(c)).abs()))
+        else {
+            continue;
+        };
+        // The faces of the wall across that line on each side of the word.
+        let faces: Vec<f64> = segs
+            .iter()
+            .filter(|s| matches!(s.layer, Layer::Walls | Layer::Other) && (along(s.a) - along(s.b)).abs() < 0.3)
+            .filter(|s| across(s.a).min(across(s.b)) < x0 + 0.5 && across(s.a).max(across(s.b)) > x0 - 0.5)
+            .map(|s| along(s.a))
+            .collect();
+        let mut faces: Vec<f64> = faces.into_iter().filter(|&p| (p - along(c)).abs() < 3.0 * th).collect();
+        faces.sort_by(|p, q| p.total_cmp(q));
+        faces.dedup_by(|p, q| (*p - *q).abs() < 0.3);
+        let ortho = [-dir[1], dir[0]];
+        let la = [ortho[0] * x0, ortho[1] * x0];
+        // As read, or without a "1" in front (the tick read as a figure).
+        let core = text.trim_matches(|ch: char| !ch.is_ascii_digit());
+        let mut options = vec![v / 100.0];
+        if core.len() > 1 && core.starts_with('1') {
+            if let Ok(alt) = core[1..].parse::<f64>() {
+                options.push(alt / 100.0);
+            }
+        }
+        // The gap between two faces that the value fits best, near the word.
+        let mut best: Option<(f64, f64, f64, f64)> = None;
+        for w in faces.windows(2) {
+            let (p, q) = (w[0], w[1]);
+            if q - p < 0.3 {
+                continue;
+            }
+            let meas = (q - p) * scale / 1000.0;
+            let off = if along(c) < p { p - along(c) } else if along(c) > q { along(c) - q } else { 0.0 };
+            for &o in &options {
+                if (meas - o).abs() > 0.03_f64.max(0.15 * o) {
+                    continue;
+                }
+                let err = (meas - o).abs() / o + 0.1 * off / th;
+                if best.is_none_or(|b| err < b.0) {
+                    best = Some((err, p, q, o));
+                }
+            }
+        }
+        if let Some((_, lo, hi, o)) = best {
+            // Walls are 5 cm by 5 cm: a "47" is a "40" read wrong.
+            let meas = (hi - lo) * scale / 1000.0;
+            let round = (meas * 20.0).round() / 20.0;
+            let o = if ((o * 100.0).round() as i64) % 5 != 0 && (round - meas).abs() <= 0.03 { round } else { o };
+            push_thickness(d, wd, la, dir, lo, hi, (o * 100.0).round() / 100.0);
+            used.push(k);
+            continue;
+        }
+        // Read wrong (a "17" for a "40"): the gap the word sits in, to the
+        // nearest 5 cm.
+        if core.len() == 2 {
+            if let Some(w) = faces.windows(2).find(|w| w[0] <= along(c) && w[1] >= along(c)) {
+                let meas = (w[1] - w[0]) * scale / 1000.0;
+                let round = (meas * 20.0).round() / 20.0;
+                if (0.05..=0.6).contains(&round) && (round - meas).abs() <= 0.03 {
+                    push_thickness(d, wd, la, dir, w[0], w[1], round);
+                    used.push(k);
+                }
+            }
+        }
+    }
     used
+}
+
+/// A wall's thickness as a dimension: in centimetres as written, measuring
+/// the stretch from `lo` to `hi` along the line at `a`, `u`.
+fn push_thickness(d: &mut Drawing, wd: &crate::pdf::Word, a: P2, u: P2, lo: f64, hi: f64, value: f64) {
+    let ea = [a[0] + u[0] * lo, a[1] + u[1] * lo];
+    let eb = [a[0] + u[0] * hi, a[1] + u[1] * hi];
+    let shown = format!("{}", (value * 100.0).round());
+    d.texts.push(word_text(wd, &shown, Layer::Dimensions));
+    let label = d.texts.len() - 1;
+    d.dimensions.push(Dimension { a: ea, b: eb, text: format!("{value}"), value, label });
 }
 
 /// A word of a scan as a text: where it is written, turned as it is, as
