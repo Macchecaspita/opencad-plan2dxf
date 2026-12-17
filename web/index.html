@@ -38,6 +38,15 @@
       </div>
       <p class="hint">Il foglio viene raddrizzato e ridisegnato; le quote trovate ti vengono proposte una per una al passo 3.</p>
       <details>
+        <summary>Profilo imparato: <span id="profileState">nessuno</span></summary>
+        <p class="hint" id="profileInfo">Nessun profilo: il disegno usa le regole di base.</p>
+        <p class="hint">È il file <b>profilo.txt</b> che il plugin crea con <i>Impara</i> in Open CAD Studio (cartella dei plugin, opencad.plan2dxf). Caricato una volta, il programma lo ricorda.</p>
+        <div class="row">
+          <label class="ghost button">Carica profilo.txt<input id="profileFile" type="file" accept=".txt" hidden></label>
+          <button id="profileDrop" class="ghost" hidden>Togli</button>
+        </div>
+      </details>
+      <details>
         <summary>Conversione automatica, senza conferma delle quote</summary>
         <div class="row">
           <label>Scala 1: <input id="scale" type="number" min="1" step="any" placeholder="auto"></label>

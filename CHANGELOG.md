@@ -1,5 +1,9 @@
 # Novità
 
+## [0.12.1]
+
+- Il programma usa il profilo imparato dal plugin (profilo.txt, comando Impara): stessi layer, spessori e scelte delle linee del plugin per Open CAD Studio. Si carica una volta al passo 1 e il browser lo ricorda.
+
 ## [0.12.0]
 
 - Programma Plan2DXF in quattro passi (pagina web e file unico `plan2dxf.html`, anche senza internet): apri, parte da ricalcare, quote proposte da confermare una per una (valore da correggere, estremi da trascinare, misura di controllo alla scala delle altre, catene che non tornano segnalate, quote aggiunte a mano, lavoro salvato e ripreso), risultato a confronto con l'originale ed esportazione.

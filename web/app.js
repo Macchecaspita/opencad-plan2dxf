@@ -2,7 +2,7 @@
 // The page: opens a sheet, lets the user choose the part to keep and confirm
 // the dimensions one by one, then brings the drawing to real size and
 // exports it. Everything runs in the browser (the engine in WebAssembly).
-import init, { convert, pages, version, load_reader, read_sheet, sheet_backdrop, finish_sheet } from "./pkg/plan2dxf_web.js";
+import init, { convert, pages, version, load_reader, read_sheet, sheet_backdrop, finish_sheet, set_profile } from "./pkg/plan2dxf_web.js";
 
 const COLOURS = {
   MURI: "#1d1d1b",
@@ -763,10 +763,47 @@ async function loadModel() {
   }
 }
 
+/** The profile learnt by the plugin with Impara: kept by the browser. */
+function useProfile(text, keep) {
+  let info = "";
+  try {
+    info = set_profile(text || "");
+  } catch (e) {
+    error("Profilo non valido: " + e);
+    return;
+  }
+  if (keep) {
+    try {
+      text ? localStorage.setItem("p2d-profile", text) : localStorage.removeItem("p2d-profile");
+    } catch {}
+  }
+  const p = info ? JSON.parse(info) : null;
+  $("profileInfo").textContent = p
+    ? `Imparato da ${p.sheets} fogli, ${p.examples} esempi` +
+      (p.names.length ? ` · layer ${p.names.join(", ")}` : "") +
+      (p.thicknesses.length ? ` · spessori ${p.thicknesses.map((t) => Math.round(t / 10)).join(", ")} cm` : "") +
+      (p.style ? ` · quote ${p.style}` : "") + "."
+    : "Nessun profilo: il disegno usa le regole di base.";
+  $("profileDrop").hidden = !p;
+  $("profileState").textContent = p ? "attivo" : "nessuno";
+  if (p && p.metres != null) $("metres").checked = p.metres;
+}
+
 async function main() {
   await init(window.P2D_WASM ? { module_or_path: Uint8Array.from(atob(window.P2D_WASM), (c) => c.charCodeAt(0)) } : undefined);
   $("version").textContent = version();
   loadModel();
+  try {
+    useProfile(localStorage.getItem("p2d-profile"), false);
+  } catch {
+    useProfile("", false);
+  }
+  $("profileFile").addEventListener("change", async (e) => {
+    const f = e.target.files[0];
+    if (f) useProfile(await f.text(), true);
+    e.target.value = "";
+  });
+  $("profileDrop").addEventListener("click", () => useProfile("", true));
   $("file").addEventListener("change", (e) => e.target.files[0] && open(e.target.files[0]));
   const drop = $("drop");
   drop.addEventListener("dragover", (e) => {

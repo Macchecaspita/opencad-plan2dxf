@@ -10,6 +10,39 @@ thread_local! {
     static READER: std::cell::RefCell<Option<std::sync::Arc<plan2dxf_core::ocr::Reader>>> = const { std::cell::RefCell::new(None) };
 }
 
+thread_local! {
+    /// What the plugin learnt from the user's corrected drawings (profilo.txt).
+    static PROFILE: std::cell::RefCell<Option<std::sync::Arc<plan2dxf_core::learn::Profile>>> = const { std::cell::RefCell::new(None) };
+}
+
+fn profile() -> Option<std::sync::Arc<plan2dxf_core::learn::Profile>> {
+    PROFILE.with(|c| c.borrow().clone())
+}
+
+/// Takes the profile learnt by the plugin (the text of profilo.txt; empty to
+/// drop it). Returns what it holds, as JSON, or "" when there is none.
+#[wasm_bindgen]
+pub fn set_profile(text: &str) -> String {
+    if text.trim().is_empty() {
+        PROFILE.with(|c| *c.borrow_mut() = None);
+        return String::new();
+    }
+    let p = plan2dxf_core::learn::Profile::from_text(text);
+    let names: Vec<String> = p.names.iter().map(|(_, n)| format!("{n:?}")).collect();
+    let th: Vec<String> = p.thicknesses.iter().map(|t| format!("{t}")).collect();
+    let json = format!(
+        "{{\"sheets\":{},\"examples\":{},\"names\":[{}],\"thicknesses\":[{}],\"metres\":{},\"style\":{}}}",
+        p.sheets,
+        p.examples.len(),
+        names.join(","),
+        th.join(","),
+        p.metres.map_or("null".into(), |m| m.to_string()),
+        p.dim_style.as_ref().map_or("null".into(), |s| format!("{:?}", s.name))
+    );
+    PROFILE.with(|c| *c.borrow_mut() = Some(std::sync::Arc::new(p)));
+    json
+}
+
 /// Loads the model that reads the words of scans (text-recognition.onnx).
 #[wasm_bindgen]
 pub fn load_reader(model: Vec<u8>) -> std::result::Result<(), JsError> {
@@ -54,7 +87,7 @@ impl Result {
 /// `dpi` 0: the resolution written in a scan (300 if it does not say).
 #[wasm_bindgen]
 pub fn convert(bytes: &[u8], page: usize, scale: f64, unit: &str, adjust: bool, dpi: f64) -> std::result::Result<Result, JsError> {
-    let opt = Options { page, scale: (scale > 0.0).then_some(scale), unit: Unit::parse(unit), adjust, dpi: (dpi > 0.0).then_some(dpi), reader: READER.with(|c| c.borrow().clone()), metres: false, profile: None };
+    let opt = Options { page, scale: (scale > 0.0).then_some(scale), unit: Unit::parse(unit), adjust, dpi: (dpi > 0.0).then_some(dpi), reader: READER.with(|c| c.borrow().clone()), metres: false, profile: profile() };
     let (dxf, d) = to_dxf(bytes, &opt).map_err(|e| JsError::new(&e.to_string()))?;
     Ok(Result { dxf, cad: plan2dxf_core::cad::write(&d), preview: preview_json(&d) })
 }
@@ -70,7 +103,7 @@ thread_local! {
 /// the paper in mm.
 #[wasm_bindgen]
 pub fn read_sheet(bytes: &[u8], page: usize, dpi: f64) -> std::result::Result<String, JsError> {
-    let opt = Options { page, dpi: (dpi > 0.0).then_some(dpi), reader: READER.with(|c| c.borrow().clone()), ..Options::default() };
+    let opt = Options { page, dpi: (dpi > 0.0).then_some(dpi), reader: READER.with(|c| c.borrow().clone()), profile: profile(), ..Options::default() };
     let s = plan2dxf_core::sheet(bytes, &opt).map_err(|e| JsError::new(&e.to_string()))?;
     let d = &s.drawing;
     let lines: Vec<String> = d.lines.iter().map(|l| format!("[{},{},{},{},{}]", num(l.a[0]), num(l.a[1]), num(l.b[0]), num(l.b[1]), esc(l.layer.name()))).collect();
@@ -119,7 +152,7 @@ pub fn sheet_backdrop() -> Vec<u8> {
 pub fn finish_sheet(given: &[f64], crop: &[f64], scale: f64, metres: bool) -> std::result::Result<Result, JsError> {
     let given: Vec<plan2dxf_core::Given> = given.chunks_exact(5).map(|g| plan2dxf_core::Given { a: [g[0], g[1]], b: [g[2], g[3]], value: g[4] }).collect();
     let crop = (crop.len() == 4).then(|| [crop[0], crop[1], crop[2], crop[3]]);
-    let opt = Options { scale: (scale > 0.0).then_some(scale), metres, ..Options::default() };
+    let opt = Options { scale: (scale > 0.0).then_some(scale), metres, profile: profile(), ..Options::default() };
     SHEET.with(|c| {
         let c = c.borrow();
         let s = c.as_ref().ok_or_else(|| JsError::new("nessun foglio letto"))?;
