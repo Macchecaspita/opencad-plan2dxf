@@ -19,6 +19,7 @@ pub mod ocr;
 pub mod pdf;
 pub mod scan;
 pub mod trace;
+pub mod tidy;
 
 pub use model::{Conflict, Dimension, Drawing, Hatch, Layer, Line, Report, Rgb, Text, Unit, P2};
 
@@ -134,6 +135,8 @@ fn fit_options(opt: &Options) -> fit::FitOptions {
 fn from_scan(g: &scan::Gray, dpi: f64, dpi_known: bool, opt: &Options) -> Drawing {
     let scan::Scan { raw, angle, blots } = scan::vectorize(g, dpi, opt.reader.as_deref());
     let mut d = classify::classify(&raw);
+    // Lines as a CAD drawing has them, not the ink traced.
+    let tidied = tidy::tidy(&mut d);
     // Values written "m. 4,30": the unit is said on the sheet.
     let said_metres = raw.words.iter().any(|w| w.text.as_deref().and_then(ocr::scan_value).is_some_and(|v| v.1));
     // The notes for vector PDFs do not apply to a scan.
@@ -145,6 +148,10 @@ fn from_scan(g: &scan::Gray, dpi: f64, dpi_known: bool, opt: &Options) -> Drawin
     if blots > 0 {
         notes.push(format!("Lasciati fuori {blots} timbri, fotografie o macchie."));
     }
+    notes.push(format!(
+        "Linee ridisegnate: {} raddrizzate, {} pezzi uniti alla loro linea, {} estremità portate a toccarsi, {} frammenti e riccioli tolti.",
+        tidied.squared, tidied.merged, tidied.joined, tidied.dropped
+    ));
     if opt.reader.is_none() {
         notes.push(format!("Lettura delle scritte non attiva (manca il modello {}): i numeri delle quote non si leggono.", ocr::MODEL_FILE));
     } else {
@@ -154,18 +161,6 @@ fn from_scan(g: &scan::Gray, dpi: f64, dpi_known: bool, opt: &Options) -> Drawin
     let mut fo = fit_options(opt);
     if said_metres {
         fo.unit = fo.unit.or(Some(Unit::Metres));
-        // A value read wrong, or a number that is not a dimension, gives a
-        // scale no building drawing has: left out (between 1:20 and 1:5000).
-        let before = d.dimensions.len();
-        d.dimensions.retain(|dm| {
-            let paper = model::dist(dm.a, dm.b);
-            let ratio = dm.value * 1000.0 / paper.max(1e-9);
-            (20.0..=5000.0).contains(&ratio)
-        });
-        let dropped = before - d.dimensions.len();
-        if dropped > 0 {
-            notes.push(format!("{dropped} numeri letti non sono stati usati come quote: darebbero una scala impossibile."));
-        }
         // One value alone could be read wrong: nothing to check it against.
         if d.dimensions.len() == 1 && opt.scale.is_none() {
             d.dimensions.clear();

@@ -1,5 +1,20 @@
 # Novità
 
+## [0.8.0]
+
+- Scansioni: molto meno rumore. Tolti i frammenti isolati, i riccioli della penna e gli smussi negli angoli dei muri; i pezzi di un muro rimasti su ALTRO uniti al muro; ogni linea che finisce vicino a un'altra la tocca esattamente (solo linee, nessuna polilinea).
+- Scansioni: ogni quota misura il tratto che il suo valore indica. Dalle quote in metri si ricava la scala, poi per ogni valore si sceglie, fra i segni della linea di quota e le facce dei muri che attraversa, il tratto lungo quanto il valore; così anche le catene interne alla casa vengono rispettate. Un "1" letto al posto del trattino della quota viene riconosciuto ("11,40" è "1,40").
+- Lo stesso file dà sempre lo stesso disegno.
+
+## [0.7.0]
+
+- Plugin: per un PDF di più fogli una finestra chiede quale foglio importare, oppure tutti (messi uno accanto all'altro).
+- Scansioni: le linee vengono ridisegnate invece che ricalcate: raddrizzate, unite, allineate sulla stessa coordinata, con gli angoli e gli incroci dei muri chiusi.
+- Scansioni: tutte le scritte lette diventano testi modificabili sul layer TESTI, non solo i valori delle quote; le parole lette quasi giuste vengono corrette con un vocabolario edilizio (bagno, soggiorno, pranzo…).
+- Scansioni: un valore scritto di traverso in un'interruzione larga della sua linea ("m 9,20" a mano) ora diventa una quota.
+- Scansioni: una linea di quota disegnata a mano in più pezzi non perfettamente allineati viene presa intera; i riccioli della penna alle estremità non sono più presi per trattini.
+- Scansioni: su un foglio in metri un numero con i decimali è in metri anche se la "m" non è stata letta; i numeri che darebbero una scala impossibile (fuori da 1:20 – 1:5000) restano scritte sul layer TESTI invece di finire su QUOTE.
+
 ## [0.6.0]
 
 Lettura dei valori delle quote nelle scansioni (OCR).

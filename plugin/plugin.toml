@@ -1,7 +1,7 @@
 [plugin]
 id = "opencad.plan2dxf"
 name = "Plan2DXF"
-version = "0.6.0"
+version = "0.8.0"
 description = "Imports an architectural drawing (vector PDF or scan) with walls, dimensions and hatches on their own layers, keeping the colours and widths of the pens. The same engine also works without Open CAD Studio, in the browser and from the command line."
 author = "Macchecaspita"
 license = "GPL-3.0-only"

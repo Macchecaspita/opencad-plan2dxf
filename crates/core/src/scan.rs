@@ -574,7 +574,7 @@ fn words(blobs: &[Blob], skip: &[bool], mm: f64) -> (Vec<Option<usize>>, Vec<boo
             }
         }
     }
-    let mut members: std::collections::HashMap<usize, Vec<usize>> = std::collections::HashMap::new();
+    let mut members: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new();
     for &i in &cand {
         let r = sets.find(i);
         members.entry(r).or_default().push(i);

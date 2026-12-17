@@ -168,3 +168,116 @@ mod tests {
         assert_eq!(scan_value("-m.4,30"), Some((4.3, true)));
     }
 }
+
+/// Words often written on building drawings, to set right a word read
+/// almost right ("ba9n0" is "bagno").
+const WORDS: &[&str] = &[
+    "bagno", "wc", "soggiorno", "pranzo", "cucina", "cucinino", "tinello", "camera", "letto", "matrimoniale", "singola",
+    "studio", "ripostiglio", "disimpegno", "corridoio", "ingresso", "entrata", "atrio", "scala", "scale", "pianerottolo",
+    "lavanderia", "cantina", "garage", "autorimessa", "box", "magazzino", "deposito", "centrale", "termica", "caldaia",
+    "terrazzo", "terrazza", "balcone", "loggia", "portico", "veranda", "soffitta", "sottotetto", "mansarda", "piano",
+    "terra", "primo", "secondo", "terzo", "interrato", "seminterrato", "rialzato", "pianta", "piante", "sezione",
+    "prospetto", "prospetti", "fondazioni", "copertura", "tetto", "nord", "sud", "est", "ovest", "progetto", "comune",
+    "costruzione", "abitazione", "civile", "proprietà", "scala", "foglio", "mappale", "particella", "strada", "via",
+    "giardino", "cortile", "esistente", "progetto", "demolizione", "ampliamento", "sala", "salotto", "ufficio",
+];
+
+fn edits(a: &[char], b: &[char]) -> usize {
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut cur = vec![i + 1];
+        for (j, cb) in b.iter().enumerate() {
+            cur.push((prev[j] + usize::from(ca != cb)).min(prev[j + 1] + 1).min(cur[j] + 1));
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+/// A word read set right by the words of building drawings, when it is
+/// close to one of them (few letters wrong for its length); else as read.
+/// The case of the first letter, or of all of it, is kept.
+pub fn set_right(text: &str) -> String {
+    let core: String = text.trim_matches(|c: char| !c.is_alphanumeric()).to_string();
+    let n = core.chars().count();
+    if n < 4 || core.chars().any(|c| c.is_whitespace()) {
+        return text.to_string();
+    }
+    // Digits read for letters: 0 for o, 9 for g, 1 for i, 5 for s, $ for s.
+    let low: Vec<char> = core
+        .to_lowercase()
+        .chars()
+        .map(|c| match c {
+            '0' => 'o',
+            '9' => 'g',
+            '1' | '|' => 'i',
+            '5' | '$' => 's',
+            c => c,
+        })
+        .collect();
+    if low.iter().all(|c| c.is_ascii_digit() || *c == '.' || *c == ',') {
+        return text.to_string();
+    }
+    let best = WORDS
+        .iter()
+        .map(|w| (edits(&low, &w.chars().collect::<Vec<_>>()), *w))
+        .min_by_key(|x| x.0);
+    let Some((k, w)) = best else { return text.to_string() };
+    // At most one letter wrong in four.
+    if k == 0 && low.iter().collect::<String>() == core {
+        return text.to_string();
+    }
+    if k * 4 > n {
+        return text.to_string();
+    }
+    // Mostly capitals: all capitals (a letter read lower is a slip).
+    let upper = core.chars().filter(|c| c.is_uppercase()).count() > core.chars().filter(|c| c.is_lowercase()).count();
+    let first = core.chars().next().is_some_and(|c| c.is_uppercase());
+    if upper {
+        w.to_uppercase()
+    } else if first {
+        let mut c = w.chars();
+        c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+    } else {
+        w.to_string()
+    }
+}
+
+#[cfg(test)]
+mod words_tests {
+    use super::set_right;
+
+    #[test]
+    fn words_read_almost_right_are_set_right() {
+        assert_eq!(set_right("ba9n0"), "bagno");
+        assert_eq!(set_right("$oggiomno"), "soggiorno");
+        assert_eq!(set_right("Rranzo"), "Pranzo");
+        assert_eq!(set_right("ripostiglio"), "ripostiglio");
+        assert_eq!(set_right("FONDAZlONI"), "FONDAZIONI");
+        assert_eq!(set_right("Sonda"), "Sonda");
+        assert_eq!(set_right("m.4,30"), "m.4,30");
+    }
+}
+
+/// Whether a word read is worth writing as a text: a short one only if it
+/// is a short word of the language, a number or a Roman numeral (a scrap
+/// of a signature reads as "JmY").
+pub fn worth_writing(text: &str) -> bool {
+    const SHORT: &[&str] = &[
+        "a", "e", "o", "di", "da", "de", "del", "dei", "ad", "al", "il", "la", "le", "lo", "gli", "per", "con", "su",
+        "in", "un", "una", "uso", "sig", "pro", "via", "wc", "sez", "fog", "n", "nr", "mq", "mc", "ml", "h", "est", "sud",
+        "box", "ing",
+    ];
+    let core: String = text.chars().filter(|c| c.is_alphanumeric()).collect();
+    let n = core.chars().count();
+    if n == 0 {
+        return false;
+    }
+    if n >= 4 {
+        return true;
+    }
+    let low = core.to_lowercase();
+    SHORT.contains(&low.as_str())
+        || core.chars().all(|c| c.is_ascii_digit())
+        || (core.chars().all(|c| "IVXLC".contains(c)) && n >= 1)
+}

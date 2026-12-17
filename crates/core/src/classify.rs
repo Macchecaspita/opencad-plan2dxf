@@ -14,7 +14,8 @@
 //! Every line keeps the width and the colour of its pen, every fill its
 //! colour.
 
-use std::collections::HashMap;
+// Ordered maps: the same file gives the same drawing every time.
+use std::collections::BTreeMap as HashMap;
 
 use crate::model::{cross, dist, dot, sub, Dimension, Drawing, Hatch, Layer, Line, Rgb, Text, P2};
 use crate::pdf::Raw;
@@ -199,7 +200,7 @@ pub fn classify(raw: &Raw) -> Drawing {
         let Some((i, _)) = best else { continue };
         segs[i].layer = Layer::Dimensions;
         let reach = (t.height * 0.8).max(1.0);
-        let (a, b, marks) = span(&segs, i, mid, reach);
+        let (a, b, marks) = span(&segs, i, mid, reach, None);
         for m in marks {
             segs[m].layer = Layer::Dimensions;
         }
@@ -216,10 +217,17 @@ pub fn classify(raw: &Raw) -> Drawing {
     let paired = if heavy_exists { 0 } else { walls_by_pairs(&mut segs) };
     let valued = dimensions_from_words(&mut segs, &raw.words, &word_lines, &mut d);
     d.lines = segs.into_iter().map(|s| Line { a: s.a, b: s.b, layer: s.layer, width: s.width, color: s.color }).collect();
-    // The words of a scan, drawn as they are on the text layer.
+    // The words of a scan: a text that can be edited where it was read, the
+    // strokes as they are where it was not (or a lone mark, likely a scrap).
+    let mut written = 0;
     for (k, wd) in raw.words.iter().enumerate() {
         // A value read is a text of its own.
         if valued.contains(&k) {
+            continue;
+        }
+        if let Some(t) = wd.text.as_deref().map(|t| t.trim()).filter(|t| t.chars().filter(|c| c.is_alphanumeric()).count() >= 2 && crate::ocr::worth_writing(t)) {
+            d.texts.push(word_text(wd, &crate::ocr::set_right(t), Layer::Texts));
+            written += 1;
             continue;
         }
         for s in &wd.strokes {
@@ -230,7 +238,7 @@ pub fn classify(raw: &Raw) -> Drawing {
     }
     if !raw.words.is_empty() {
         d.notes.push(format!(
-            "Scritte: {} parole riconosciute; {dimension_lines} stanno su una linea, che va sul layer QUOTE; {} valori di quota letti e scritti come testo, le altre restano disegnate sul layer TESTI.",
+            "Scritte: {} parole riconosciute; {dimension_lines} stanno su una linea, che va sul layer QUOTE; {} valori di quota letti; {written} altre scritte lette e scritte come testo sul layer TESTI, le restanti disegnate a linee.",
             raw.words.len(),
             valued.len()
         ));
@@ -407,9 +415,12 @@ fn lines_by_words(segs: &mut [Seg], words: &[crate::pdf::Word]) -> Vec<Vec<usize
             if dot(u, dir).abs() < 0.05 && !wd.upright && len >= 3.0 * th {
                 let through = cross(u, sub(c, s.a)).abs() < len / 2.0;
                 let at = dot(sub(c, s.a), u);
-                let reach = (2.0 * th).max(2.0);
+                // By hand the gap left for a value is wide: as long as the
+                // value itself.
+                let value = wd.text.as_deref().and_then(crate::ocr::scan_value).is_some();
+                let reach = if value { (2.0 * th).max(2.0).max(len) } else { (2.0 * th).max(2.0) };
                 if through && at > -th / 2.0 - reach && at < l + th / 2.0 + reach && (at < 0.0 || at > l) {
-                    s.layer = Layer::Dimensions;
+                        s.layer = Layer::Dimensions;
                     any.push(k);
                 }
                 continue;
@@ -480,7 +491,7 @@ fn lines_by_words(segs: &mut [Seg], words: &[crate::pdf::Word]) -> Vec<Vec<usize
                     let t = dot(sub(c, a), u);
                     off(c) < 0.6 * th.max(1.0) && t > g0 && t < g1
                 });
-                off(s.a) < 0.3 && off(s.b) < 0.3 && (gap <= 6.0 || word_between && gap <= 40.0)
+                off(s.a) < 0.5 && off(s.b) < 0.5 && (gap <= 6.0 || word_between && gap <= 40.0)
             });
             if joined {
                 s.layer = Layer::Dimensions;
@@ -503,20 +514,51 @@ fn dimensions_from_words(segs: &mut Vec<Seg>, words: &[crate::pdf::Word], lines:
     use crate::ocr::scan_value;
     let read: Vec<Option<(f64, bool)>> = words.iter().map(|w| w.text.as_deref().and_then(scan_value)).collect();
     let metres = read.iter().flatten().any(|v| v.1);
-    let mut used = Vec::new();
+    // The values a word may be: as read, and without a "1" in front (the
+    // tick of the dimension line read as a figure). In metres.
+    let value_of = |text: &str| -> Option<(f64, bool)> {
+        let (v, m) = scan_value(text)?;
+        // Without the "m", on a sheet in metres: a whole number is in
+        // centimetres (40, a wall), one with decimals in metres (the "m"
+        // not read).
+        let decimals = text.contains(['.', ',']) && v.fract() != 0.0;
+        Some((if metres && !m && !decimals { v / 100.0 } else { v }, m))
+    };
+    struct Cand {
+        k: usize,
+        values: Vec<f64>,
+        said_m: bool,
+        th: f64,
+        // The dimension line, the place of the value along it, its marks.
+        a: P2,
+        u: P2,
+        at: f64,
+        marks: Vec<(f64, Option<usize>, bool)>,
+        // The stretch between the marks nearest the value (not the faces).
+        near: (f64, f64),
+    }
+    let mut cands: Vec<Cand> = Vec::new();
     for (k, wd) in words.iter().enumerate() {
-        let (Some((v, m)), Some(text)) = (read[k], wd.text.as_deref()) else { continue };
+        let (Some(_), Some(text)) = (read[k], wd.text.as_deref()) else { continue };
         let Some(&first) = lines[k].iter().max_by(|&&i, &&j| dist(segs[i].a, segs[i].b).total_cmp(&dist(segs[j].a, segs[j].b))) else { continue };
-        let value = if metres && !m { v / 100.0 } else { v };
+        let Some((value, said_m)) = value_of(text) else { continue };
+        let mut values = vec![value];
+        let core = text.trim_start_matches(|c: char| !c.is_ascii_digit());
+        if core.len() > 1 && core.starts_with('1') && core[1..].starts_with(|c: char| c.is_ascii_digit()) {
+            if let Some((alt, _)) = value_of(&text.replacen(core, &core[1..], 1)) {
+                values.push(alt);
+            }
+        }
         let th = if wd.upright { wd.max[0] - wd.min[0] } else { wd.max[1] - wd.min[1] };
         let c = [(wd.min[0] + wd.max[0]) / 2.0, (wd.min[1] + wd.max[1]) / 2.0];
-        // The whole dimension line: the pieces in line with this one.
+        // The whole dimension line: the pieces in line with this one (by
+        // hand they are not quite in line).
         let (a, b) = (segs[first].a, segs[first].b);
         let l = dist(a, b);
         let u = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
         let mut pieces: Vec<(f64, f64)> = segs
             .iter()
-            .filter(|s| s.layer == Layer::Dimensions && cross(u, sub(s.a, a)).abs() < 0.4 && cross(u, sub(s.b, a)).abs() < 0.4)
+            .filter(|s| s.layer == Layer::Dimensions && cross(u, sub(s.a, a)).abs() < 0.8 && cross(u, sub(s.b, a)).abs() < 0.8)
             .map(|s| {
                 let (t1, t2) = (dot(sub(s.a, a), u), dot(sub(s.b, a), u));
                 (t1.min(t2), t1.max(t2))
@@ -537,26 +579,103 @@ fn dimensions_from_words(segs: &mut Vec<Seg>, words: &[crate::pdf::Word], lines:
         let pb = [a[0] + u[0] * hi, a[1] + u[1] * hi];
         segs.push(Seg { a: pa, b: pb, layer: Layer::Dimensions, width: 0.0, color: crate::model::BLACK });
         let n = segs.len() - 1;
-        let mid = [a[0] + u[0] * at, a[1] + u[1] * at];
-        let (ea, eb, marks) = span(segs, n, mid, (th * 0.8).max(1.0));
+        let (la, lu, _, marks) = marks_on(segs, n, (th * 0.8).max(1.0), Some(([wd.min[0] - 0.5, wd.min[1] - 0.5], [wd.max[0] + 0.5, wd.max[1] + 0.5])));
         segs.pop();
-        for i in marks {
-            if segs[i].layer == Layer::Other {
-                segs[i].layer = Layer::Dimensions;
+        let m = at - lo;
+        let near_lo = marks.iter().filter(|x| !x.2 && x.0 <= m).map(|x| x.0).fold(0.0, f64::max);
+        let near_hi = marks.iter().filter(|x| !x.2 && x.0 >= m).map(|x| x.0).fold(hi - lo, f64::min);
+        cands.push(Cand { k, values, said_m, th, a: la, u: lu, at: m, marks, near: (near_lo, near_hi) });
+    }
+    // The scale, from the values written with their "m" (the surest) on the
+    // stretches between their nearest marks: the middle one.
+    let mut ratios: Vec<f64> = cands
+        .iter()
+        .filter(|c| c.said_m)
+        .map(|c| c.values[0] * 1000.0 / (c.near.1 - c.near.0).max(1e-9))
+        .filter(|r| (20.0..=5000.0).contains(r))
+        .collect();
+    ratios.sort_by(|p, q| p.total_cmp(q));
+    let scale = ratios.get(ratios.len() / 2).copied();
+    let mut used = Vec::new();
+    for c in &cands {
+        let wd = &words[c.k];
+        let text = wd.text.as_deref().unwrap_or_default();
+        // The stretch the value measures: among the marks around it, the one
+        // as long as the value says (a chain across the walls ends on their
+        // faces); else the one between the nearest marks.
+        let mut pick = (c.near.0, c.near.1, c.values[0]);
+        if let Some(scale) = scale {
+            let mut best = f64::MAX;
+            for (vi, &value) in c.values.iter().enumerate() {
+                for (i, p) in c.marks.iter().enumerate() {
+                    if p.0 > c.at + c.th {
+                        break;
+                    }
+                    for q in &c.marks[i + 1..] {
+                        if q.0 < c.at - c.th {
+                            continue;
+                        }
+                        let paper = q.0 - p.0;
+                        if paper < 0.5 {
+                            continue;
+                        }
+                        // Off by this share, a little more for a value read
+                        // another way, and for a stretch past other marks.
+                        let inside = c.marks.iter().filter(|x| x.0 > p.0 + 0.3 && x.0 < q.0 - 0.3 && !x.2).count();
+                        let err = (paper * scale / 1000.0 - value).abs() / value + 0.01 * vi as f64 + 0.005 * inside as f64;
+                        if err < best {
+                            best = err;
+                            pick = (p.0, q.0, value);
+                        }
+                    }
+                }
+            }
+            if best > 0.05 {
+                pick = (c.near.0, c.near.1, c.values[0]);
             }
         }
-        // The text where it is written, turned as it is.
-        let (at_pt, angle) = match (wd.upright, wd.upward) {
-            (false, _) => ([wd.min[0], wd.min[1]], 0.0),
-            (true, true) => ([wd.max[0], wd.min[1]], 90.0),
-            (true, false) => ([wd.min[0], wd.max[1]], 270.0),
+        let (lo, hi, value) = pick;
+        let ea = [c.a[0] + c.u[0] * lo, c.a[1] + c.u[1] * lo];
+        let eb = [c.a[0] + c.u[0] * hi, c.a[1] + c.u[1] * hi];
+        // A number that is not a dimension (or read wrong) gives a scale no
+        // building drawing has (outside 1:20 to 1:5000): it stays drawn.
+        if metres {
+            let ratio = value * 1000.0 / dist(ea, eb).max(1e-9);
+            if !(20.0..=5000.0).contains(&ratio) {
+                continue;
+            }
+        }
+        for x in c.marks.iter().filter(|x| (x.0 - lo).abs() < 0.3 || (x.0 - hi).abs() < 0.3) {
+            if let Some(i) = x.1 {
+                if segs[i].layer == Layer::Other {
+                    segs[i].layer = Layer::Dimensions;
+                }
+            }
+        }
+        // The text as the value taken (a "1" read for the tick left out).
+        let shown = if value == c.values[0] { text.trim_matches(|ch: char| !ch.is_alphanumeric()).to_string() } else {
+            let t = text.trim_matches(|ch: char| !ch.is_alphanumeric());
+            let core = t.trim_start_matches(|ch: char| !ch.is_ascii_digit());
+            t.replacen(core, &core[1..], 1)
         };
-        d.texts.push(Text { at: at_pt, height: th * 0.8, angle, value: text.trim_matches(|c: char| !c.is_alphanumeric()).to_string(), layer: Layer::Dimensions });
+        d.texts.push(word_text(wd, &shown, Layer::Dimensions));
         let label = d.texts.len() - 1;
         d.dimensions.push(Dimension { a: ea, b: eb, text: format!("{value}"), value, label });
-        used.push(k);
+        used.push(c.k);
     }
     used
+}
+
+/// A word of a scan as a text: where it is written, turned as it is, as
+/// high as its letters.
+fn word_text(wd: &crate::pdf::Word, value: &str, layer: Layer) -> Text {
+    let th = if wd.upright { wd.max[0] - wd.min[0] } else { wd.max[1] - wd.min[1] };
+    let (at, angle) = match (wd.upright, wd.upward) {
+        (false, _) => ([wd.min[0], wd.min[1]], 0.0),
+        (true, true) => ([wd.max[0], wd.min[1]], 90.0),
+        (true, false) => ([wd.min[0], wd.max[1]], 270.0),
+    };
+    Text { at, height: th * 0.8, angle, value: value.to_string(), layer }
 }
 
 /// Wall thickness on the paper (mm): from a thin partition at 1:200 to a
@@ -689,13 +808,30 @@ fn walls_by_pairs(segs: &mut [Seg]) -> usize {
 /// with architectural ticks) measures between the ticks.
 ///
 /// Returns the two ends and the segments that make the marks.
-fn span(segs: &[Seg], line: usize, mid: P2, reach: f64) -> (P2, P2, Vec<usize>) {
+fn span(segs: &[Seg], line: usize, mid: P2, reach: f64, skip: Option<(P2, P2)>) -> (P2, P2, Vec<usize>) {
+    let (a, u, len, all) = marks_on(segs, line, reach, skip);
+    // The faces of the walls only when the value asks for them (see
+    // dimensions_from_words).
+    let marks: Vec<(f64, Option<usize>)> = all.iter().filter(|x| !x.2).map(|x| (x.0, x.1)).collect();
+    let m = dot(sub(mid, a), u).clamp(0.0, len);
+    let lo = marks.iter().filter(|x| x.0 <= m).map(|x| x.0).fold(0.0, f64::max);
+    let hi = marks.iter().filter(|x| x.0 >= m).map(|x| x.0).fold(len, f64::min);
+    // The marks at both ends of the piece (and at the same place).
+    let used = marks.iter().filter(|x| (x.0 - lo).abs() < 0.3 || (x.0 - hi).abs() < 0.3).filter_map(|x| x.1).collect();
+    let at = |t: f64| [a[0] + u[0] * t, a[1] + u[1] * t];
+    (at(lo), at(hi), used)
+}
+
+/// The marks along dimension line `line`: its start, its direction, its
+/// length, and each mark's place along it, its segment and whether it is
+/// only the face of a wall crossing the line (in a scan).
+fn marks_on(segs: &[Seg], line: usize, reach: f64, skip: Option<(P2, P2)>) -> (P2, P2, f64, Vec<(f64, Option<usize>, bool)>) {
     let (a, b) = (segs[line].a, segs[line].b);
     let v = sub(b, a);
     let len = dot(v, v).sqrt();
     let u = [v[0] / len, v[1] / len];
     // Position along the line, and the segment making the mark.
-    let mut marks: Vec<(f64, Option<usize>)> = vec![(0.0, None), (len, None)];
+    let mut marks: Vec<(f64, Option<usize>, bool)> = vec![(0.0, None, false), (len, None, false)];
     for (k, s) in segs.iter().enumerate() {
         if k == line {
             continue;
@@ -715,20 +851,30 @@ fn span(segs: &[Seg], line: usize, mid: P2, reach: f64) -> (P2, P2, Vec<usize>) 
         if along < -reach || along > len + reach {
             continue;
         }
-        let tick = wl < 3.0 * reach && (-0.2..=1.2).contains(&t);
+        // Not the strokes of the value itself.
+        if skip.is_some_and(|(lo, hi)| p[0] > lo[0] && p[0] < hi[0] && p[1] > lo[1] && p[1] < hi[1]) {
+            continue;
+        }
+        // In a scan a tick crosses the line: a short stroke ending on it is
+        // a hook of the hand (at the end of a piece), not a mark.
+        let crossing = if skip.is_some() { (0.15..=0.85).contains(&t) } else { (-0.2..=1.2).contains(&t) };
+        let tick = wl < 3.0 * reach && crossing;
         // An extension line ends near the dimension line (or just past it).
-        let extension = s.layer != Layer::Walls && sin.abs() > 0.95 && ha.abs().min(hb.abs()) < 2.0 * reach && (-0.2..=1.2).contains(&t);
-        if tick || extension {
-            marks.push((along.clamp(0.0, len), Some(k)));
+        // (In a scan, not a curl of the pen: an extension line is not tiny.)
+        let extension = s.layer != Layer::Walls
+            && sin.abs() > 0.95
+            && ha.abs().min(hb.abs()) < 2.0 * reach
+            && (-0.2..=1.2).contains(&t)
+            && (skip.is_none() || wl >= reach.min(1.2));
+        // In a scan the chains inside the house run across the walls: the
+        // face of a wall crossing the line is where a stretch ends.
+        let face = skip.is_some() && s.layer == Layer::Walls && sin.abs() > 0.95 && (0.0..=1.0).contains(&t);
+        if tick || extension || face {
+            marks.push((along.clamp(0.0, len), Some(k), !(tick || extension)));
         }
     }
-    let m = dot(sub(mid, a), u).clamp(0.0, len);
-    let lo = marks.iter().filter(|x| x.0 <= m).map(|x| x.0).fold(0.0, f64::max);
-    let hi = marks.iter().filter(|x| x.0 >= m).map(|x| x.0).fold(len, f64::min);
-    // The marks at both ends of the piece (and at the same place).
-    let used = marks.iter().filter(|x| (x.0 - lo).abs() < 0.3 || (x.0 - hi).abs() < 0.3).filter_map(|x| x.1).collect();
-    let at = |t: f64| [a[0] + u[0] * t, a[1] + u[1] * t];
-    (at(lo), at(hi), used)
+    marks.sort_by(|p, q| p.0.total_cmp(&q.0));
+    (a, u, len, marks)
 }
 
 #[cfg(test)]

@@ -9,7 +9,8 @@
 use std::sync::Mutex;
 
 use ocs_plugin_api::host::codec;
-use ocs_plugin_api::host::{BuiltinPlugin, HostApi, LayerConfig, TableOperation};
+use ocs_plugin_api::dialog::{DialogControl, DialogDef, DialogResponse, DialogValue};
+use ocs_plugin_api::host::{BuiltinPlugin, CommandStep, HostApi, InteractiveCommand, LayerConfig, TableOperation};
 use ocs_plugin_api::manifest::{ApiVersion, PluginManifest};
 use ocs_plugin_api::ribbon::{CadModule, IconKind, ModuleEvent, RibbonGroup, RibbonItem, ToolDef};
 
@@ -37,6 +38,10 @@ static MANIFEST: PluginManifest = PluginManifest {
 /// dimension values. The result is in real millimetres.
 static SCALE: Mutex<Option<f64>> = Mutex::new(None);
 
+/// A PDF of several sheets waiting for the answer of the window: its path
+/// and the sheet chosen (`None`: all of them).
+static PENDING: Mutex<Option<(String, Option<usize>)>> = Mutex::new(None);
+
 struct Plan2DxfPlugin;
 
 impl BuiltinPlugin for Plan2DxfPlugin {
@@ -53,6 +58,11 @@ impl BuiltinPlugin for Plan2DxfPlugin {
         match name.to_ascii_uppercase().as_str() {
             "P2D_IMPORTA" => import(host, rest.trim().trim_matches('"')),
             "P2D_SCALA" => set_scale(host, rest.trim()),
+            "P2D_IMPORTA_SCELTA" => {
+                if let Some((path, page)) = PENDING.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                    import_pages(host, &path, page);
+                }
+            }
             _ => return false,
         }
         true
@@ -130,18 +140,128 @@ fn import(host: &mut dyn HostApi, path: &str) {
             return;
         }
     };
-    let scale = scale();
-    let d = match convert(&bytes, &Options { scale, reader: reader(), ..Options::default() }) {
-        Ok(d) => d,
+    let pages = plan2dxf_core::pdf::page_count(&bytes).unwrap_or(0);
+    if pages > 1 {
+        // Which sheet: asked in a window, answered in P2D_IMPORTA_SCELTA.
+        host.start_interactive(Box::new(SheetAsk { path: path.to_string(), pages }));
+        return;
+    }
+    import_pages(host, path, Some(1));
+}
+
+/// The window asking which sheet of a PDF to import, or all of them.
+struct SheetAsk {
+    path: String,
+    pages: usize,
+}
+
+impl InteractiveCommand for SheetAsk {
+    fn prompt(&self) -> String {
+        "Plan2DXF: scegli il foglio da importare".into()
+    }
+
+    fn on_point(&mut self, _pt: [f64; 3]) -> CommandStep {
+        CommandStep::NeedPoint
+    }
+
+    fn modal_dialog(&self) -> Option<DialogDef> {
+        let name = std::path::Path::new(&self.path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut options = vec!["Tutti i fogli, uno accanto all'altro".to_string()];
+        options.extend((1..=self.pages).map(|p| format!("Foglio {p}")));
+        Some(
+            DialogDef::new("Plan2DXF — quale foglio?")
+                .with_control(DialogControl::InfoText {
+                    text: format!("Il PDF «{name}» ha {} fogli. Scegli quale vettorializzare, oppure tutti.", self.pages),
+                    align_h: None,
+                })
+                .with_control(DialogControl::Choice { id: "sheet".into(), label: "Foglio".into(), options, default_index: 1 })
+                .submit_label("Importa")
+                .cancel_label("Annulla")
+                .width(460.0),
+        )
+    }
+
+    fn on_dialog_response(&mut self, response: DialogResponse) -> CommandStep {
+        let DialogResponse::Submitted(m) = response else { return CommandStep::Cancel };
+        let index = match m.get("sheet") {
+            Some(DialogValue::Choice { index, .. }) => *index,
+            _ => 1,
+        };
+        *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some((self.path.clone(), (index > 0).then_some(index)));
+        CommandStep::Dispatch("P2D_IMPORTA_SCELTA".into())
+    }
+}
+
+/// Imports sheet `page` of the file, or all its sheets side by side.
+fn import_pages(host: &mut dyn HostApi, path: &str, page: Option<usize>) {
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
         Err(e) => {
-            host.push_error(&format!("P2D_IMPORTA: {e}."));
+            host.push_error(&format!("P2D_IMPORTA: {path}: {e}"));
             return;
         }
     };
+    let pages: Vec<usize> = match page {
+        Some(p) => vec![p],
+        None => (1..=plan2dxf_core::pdf::page_count(&bytes).unwrap_or(1).max(1)).collect(),
+    };
+    let scale = scale();
     host.begin_undo_group("Plan2DXF");
     for l in Layer::ALL {
         ensure_layer(host, l);
     }
+    // Each sheet to the right of the one before, a tenth of its width apart.
+    let mut next_x: Option<f64> = None;
+    for &p in &pages {
+        let mut d = match convert(&bytes, &Options { page: p, scale, reader: reader(), ..Options::default() }) {
+            Ok(d) => d,
+            Err(e) => {
+                host.push_error(&format!("P2D_IMPORTA: foglio {p}: {e}."));
+                continue;
+            }
+        };
+        let (x0, x1) = extent_x(&d);
+        let dx = next_x.map_or(0.0, |n| n - x0);
+        shift(&mut d, dx);
+        next_x = Some(x1 + dx + (x1 - x0) * 0.1);
+        let tag = if pages.len() > 1 { format!("P2D_IMPORTA: foglio {p}: ") } else { "P2D_IMPORTA: ".to_string() };
+        add_drawing(host, &d, &tag);
+    }
+    host.end_undo_group();
+    host.set_dirty();
+}
+
+/// From the left to the right of everything drawn.
+fn extent_x(d: &plan2dxf_core::Drawing) -> (f64, f64) {
+    let xs = d
+        .lines
+        .iter()
+        .flat_map(|l| [l.a[0], l.b[0]])
+        .chain(d.hatches.iter().flat_map(|h| h.rings.iter().flatten().map(|p| p[0])))
+        .chain(d.texts.iter().map(|t| t.at[0]));
+    let (lo, hi) = xs.fold((f64::MAX, f64::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)));
+    if lo > hi { (0.0, 0.0) } else { (lo, hi) }
+}
+
+fn shift(d: &mut plan2dxf_core::Drawing, dx: f64) {
+    if dx == 0.0 {
+        return;
+    }
+    for l in &mut d.lines {
+        l.a[0] += dx;
+        l.b[0] += dx;
+    }
+    for h in &mut d.hatches {
+        for p in h.rings.iter_mut().flatten() {
+            p[0] += dx;
+        }
+    }
+    for t in &mut d.texts {
+        t.at[0] += dx;
+    }
+}
+
+fn add_drawing(host: &mut dyn HostApi, d: &plan2dxf_core::Drawing, tag: &str) {
     let mut ents: Vec<EntityType> = Vec::with_capacity(d.hatches.len() + d.lines.len() + d.texts.len());
     // Fills first: the lines are drawn over them.
     for h in &d.hatches {
@@ -177,10 +297,8 @@ fn import(host: &mut dyn HostApi, path: &str) {
         ents.push(EntityType::Text(e));
     }
     host.add_entities(ents);
-    host.end_undo_group();
-    host.set_dirty();
     host.push_info(&format!(
-        "P2D_IMPORTA: unità millimetri. Linee: {} su MURI, {} su QUOTE, {} su RETINI, {} su ALTRO; campiture {} su RETINI; testi {}, quote lette {}.",
+        "{tag}unità millimetri. Linee: {} su MURI, {} su QUOTE, {} su RETINI, {} su ALTRO; campiture {} su RETINI; testi {}, quote lette {}.",
         d.count(Layer::Walls),
         d.count(Layer::Dimensions),
         d.count(Layer::Hatches),
@@ -190,10 +308,10 @@ fn import(host: &mut dyn HostApi, path: &str) {
         d.dimensions.len()
     ));
     for n in &d.notes {
-        host.push_info(&format!("P2D_IMPORTA: {n}"));
+        host.push_info(&format!("{tag}{n}"));
     }
     for c in d.report.conflict_lines() {
-        host.push_info(&format!("P2D_IMPORTA: {c}"));
+        host.push_info(&format!("{tag}{c}"));
     }
 }
 

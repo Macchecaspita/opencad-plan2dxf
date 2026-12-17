@@ -19,7 +19,7 @@ Plugin per [Open CAD Studio](https://github.com/HakanSeven12/OpenCADStudio),
 | Come | Cosa serve | Per chi |
 |---|---|---|
 | **Nel browser** | Niente da installare: apri la pagina e trascina il PDF. Il file **non lascia il tuo computer**, perché la conversione avviene nel browser. | Chi vuole solo il DXF, con qualsiasi CAD |
-| **Plugin per Open CAD Studio** | In Open CAD Studio: `PLUGINS` → *Add repository* → `Macchecaspita/opencad-plan2dxf` → *Install*, poi riavvia. Scheda **Plan2DXF** → *Importa disegno*. | Chi lavora in Open CAD Studio |
+| **Plugin per Open CAD Studio** | In Open CAD Studio: `PLUGINS` → *Add repository* → `Macchecaspita/opencad-plan2dxf` → *Install*, poi riavvia. Scheda **Plan2DXF** → *Importa disegno*; per un PDF di più fogli una finestra chiede quale importare, oppure tutti. | Chi lavora in Open CAD Studio |
 | **Riga di comando** | Il programma `plan2dxf` dalla pagina delle [release](https://github.com/Macchecaspita/opencad-plan2dxf/releases). | Conversioni di molti file in una volta |
 
 Pagina web: **https://macchecaspita.github.io/opencad-plan2dxf/**
@@ -29,7 +29,7 @@ plan2dxf pianta.pdf                 # scala e unità ricavate dalle quote
 plan2dxf pianta.pdf --scala 100 --unita m --solo-scala
 ```
 
-## Cosa fa oggi (0.6)
+## Cosa fa oggi (0.8)
 
 Da un **PDF vettoriale**, quello che si ottiene stampando in PDF da un CAD:
 
@@ -67,8 +67,9 @@ JPG, PNG, TIFF e PDF scansionati (immagini JPEG, compresse o fax bianco e nero):
 4. **Linee.** I tratti spessi (sezioni dei muri campite) diventano campiture su MURI. Il resto viene assottigliato fino alla sua linea di mezzo e seguito: le linee escono dritte a qualsiasi angolo, con il loro spessore; i pezzi di una linea interrotta da una fotocopia sbiadita vengono riuniti.
 5. **Muri a due linee.** Nei disegni a mano i muri sono due linee con il bianco in mezzo: due linee parallele affacciate, a distanza di spessore di muro e senza nulla in mezzo, vanno su MURI. Una serie di linee equidistanti (i gradini di una scala) non è un muro.
 6. **Linee di quota.** La linea su cui sta scritto un valore, anche se spezzata o interrotta dal numero, va su QUOTE.
-7. **Lettura dei valori (OCR).** Ogni parola trovata viene letta, anche se scritta in verticale. I valori come "m.4,30" diventano testi sul layer QUOTE e quote vere: danno la scala (anche di una fotocopia ridotta) e le misure a cui adattare il disegno. Su un foglio con valori in metri ("m."), i numeri senza "m" sono centimetri (gli spessori dei muri). Le altre parole restano disegnate sul layer TESTI. Il modello di lettura è [`models/text-recognition.onnx`](models/LICENSE.md); senza, le scansioni si convertono lo stesso ma i numeri non si leggono.
-8. **Risoluzione.** I dpi sono letti dal file (o, nei PDF, dalla dimensione dell'immagine sulla pagina); altrimenti si presume 300 dpi. Si possono indicare con `--dpi`.
+7. **Linee ridisegnate.** Le linee non sono il ricalco dell'inchiostro: quelle quasi orizzontali o verticali vengono raddrizzate, i pezzi di una stessa linea uniti, le linee che devono coincidere portate sulla stessa coordinata, e i muri prolungati o accorciati fino a incontrarsi negli angoli e negli incroci. Ogni linea che finisce vicino a un'altra la tocca esattamente; frammenti, riccioli della penna e smussi negli angoli vengono tolti. Il risultato sono solo linee, nessuna polilinea.
+8. **Lettura dei valori (OCR).** Ogni parola trovata viene letta, anche se scritta in verticale. I valori come "m.4,30" diventano testi sul layer QUOTE e quote vere: danno la scala (anche di una fotocopia ridotta) e le misure a cui adattare il disegno. Ogni valore misura il tratto della sua linea lungo quanto dice (fra i trattini, le linee di richiamo o le facce dei muri che la catena attraversa). Su un foglio con valori in metri ("m."), i numeri senza "m" sono centimetri (gli spessori dei muri). Anche le altre parole lette diventano testi modificabili sul layer TESTI, corrette con un vocabolario edilizio ("ba9n0" diventa "bagno"); restano disegnate a linee solo quelle non lette o senza senso (gli scarabocchi di una firma). Il modello di lettura è [`models/text-recognition.onnx`](models/LICENSE.md); senza, le scansioni si convertono lo stesso ma i numeri non si leggono.
+9. **Risoluzione.** I dpi sono letti dal file (o, nei PDF, dalla dimensione dell'immagine sulla pagina); altrimenti si presume 300 dpi. Si possono indicare con `--dpi`.
 
 Limiti di oggi per le scansioni: qualche numero viene letto male (un trattino di quota preso per un "1") e qualche tratto di quota è delimitato male: queste quote finiscono su QUOTE_DA_VERIFICARE; gli archi escono come tanti segmenti; nei prospetti e nelle planimetrie anche altre coppie di linee parallele finiscono su MURI; una scritta che tocca una linea (una sottolineatura) resta disegno; niente correzione della prospettiva delle foto.
 
