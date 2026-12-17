@@ -53,12 +53,26 @@ pub struct RawText {
     pub value: String,
 }
 
+/// Writing found in a scan, not yet read: the strokes of a word and its box.
+#[derive(Debug, Clone)]
+pub struct Word {
+    pub strokes: Vec<Stroke>,
+    pub min: P2,
+    pub max: P2,
+    /// Written upright (turned 90°), as the values of vertical dimensions.
+    pub upright: bool,
+}
+
 /// The content of one page.
 #[derive(Debug, Clone, Default)]
 pub struct Raw {
     pub strokes: Vec<Stroke>,
     pub fills: Vec<Fill>,
     pub texts: Vec<RawText>,
+    /// Words of a scan.
+    pub words: Vec<Word>,
+    /// The content comes from a scan.
+    pub scanned: bool,
     /// Images drawn on the page.
     pub images: usize,
     /// The largest image of the page, turned as it is shown and with its

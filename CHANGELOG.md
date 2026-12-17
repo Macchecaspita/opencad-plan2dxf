@@ -1,5 +1,15 @@
 # Novità
 
+## [0.5.0]
+
+Scansioni molto più pulite.
+
+- Le linee si ricavano seguendo l'asse di ogni tratto: escono dritte a qualsiasi angolo (strade oblique, falde dei tetti), non più a scalini.
+- Le scritte vengono riconosciute (lettere vicine della stessa altezza, anche scritte in verticale) e messe sul layer TESTI così come sono disegnate, invece di diventare rettangolini sui muri.
+- Timbri e marche da bollo vengono lasciati fuori.
+- Muri disegnati a due linee (disegni a mano, scansioni): riconosciuti come coppie di linee parallele a distanza di spessore di muro; le serie di linee equidistanti (gradini) non sono muri.
+- Le linee su cui sta scritto un valore vanno sul layer QUOTE, anche se spezzate o interrotte dal numero (i numeri non si leggono ancora).
+
 ## [0.4.0]
 
 Spessori, colori e retini.

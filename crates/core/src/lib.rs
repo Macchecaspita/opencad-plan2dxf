@@ -17,6 +17,7 @@ pub mod fit;
 pub mod model;
 pub mod pdf;
 pub mod scan;
+pub mod trace;
 
 pub use model::{Conflict, Dimension, Drawing, Hatch, Layer, Line, Report, Rgb, Text, Unit, P2};
 
@@ -127,15 +128,18 @@ fn fit_options(opt: &Options) -> fit::FitOptions {
 
 /// A scanned sheet: straightened, turned into lines, classified.
 fn from_scan(g: &scan::Gray, dpi: f64, dpi_known: bool, opt: &Options) -> Drawing {
-    let (raw, angle) = scan::vectorize(g, dpi);
+    let scan::Scan { raw, angle, blots } = scan::vectorize(g, dpi);
     let mut d = classify::classify(&raw);
     // The notes for vector PDFs do not apply to a scan.
-    d.notes.clear();
+    d.notes.retain(|n| !n.starts_with("Il PDF") && !n.starts_with("La pagina contiene solo immagini"));
     let mut notes = vec![format!("Scansione {}×{} pixel a {dpi:.0} dpi{}.", g.w, g.h, if dpi_known { "" } else { " (non indicati nel file: presunti)" })];
     if angle != 0.0 {
         notes.push(format!("Foglio raddrizzato di {:.2}°.", -angle));
     }
-    notes.push("Dalle scansioni si leggono per ora le linee orizzontali e verticali; le quote non ancora (lettura dei numeri in arrivo).".into());
+    if blots > 0 {
+        notes.push(format!("Lasciati fuori {blots} timbri, fotografie o macchie."));
+    }
+    notes.push("Dalle scansioni non si leggono ancora i numeri delle quote (lettura dei numeri in arrivo).".into());
     fit::apply(&mut d, fit_options(opt));
     if opt.scale.is_some() && !dpi_known {
         notes.push("Con la risoluzione presunta la scala può non tornare: indica i dpi della scansione.".into());

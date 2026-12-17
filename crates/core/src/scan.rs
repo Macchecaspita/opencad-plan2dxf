@@ -5,15 +5,19 @@
 //!    photocopy greyer on one side, or with a shadow, still reads).
 //! 2. **Straightening**: the drawing's lines are almost all horizontal or
 //!    vertical; the angle that lines them up best is the skew of the sheet.
-//! 3. **Lines**: horizontal and vertical strokes, with their thickness.
-//!    A thin stroke is a line drawn with a pen of that width; a thick one is
-//!    a filled band (a wall section).
+//! 3. **Pieces**: the ink is cut into pieces that hold together. Stamps and
+//!    photographs are left out; letters side by side make words, kept apart
+//!    from the drawing (to be read later).
+//! 4. **Lines**: thick parts become fills (wall sections); the rest is
+//!    thinned to its middle line and followed, so lines come out straight
+//!    at any angle, with the width of their pen.
 //!
-//! What it does not do yet: oblique lines and arcs, photos taken at an
-//! angle (perspective), sheets made of several pieces.
+//! What it does not do yet: read the words, arcs as arcs (they come out as
+//! short straight pieces), photos taken at an angle (perspective), sheets
+//! made of several pieces.
 
 use crate::model::P2;
-use crate::pdf::{Fill, Raw, Stroke};
+use crate::pdf::{Fill, Raw, Stroke, Word};
 
 /// A grey picture: 0 black … 255 white, row by row from the top.
 #[derive(Debug, Clone)]
@@ -264,6 +268,14 @@ impl Band {
 
 /// The horizontal (or vertical) strokes at least `min_len` pixels long.
 pub fn bands(ink: &Ink, horizontal: bool, min_len: usize) -> Vec<Band> {
+    // A stroke is longer than thick: what is left is the cross-section of a
+    // stroke going the other way.
+    let kept: Vec<Band> = runs_joined(ink, horizontal, min_len).into_iter().filter(|b| b.length() >= 2 * b.thickness()).collect();
+    without_steps(kept)
+}
+
+/// The runs of ink at least `min_len` long, joined row after row into bands.
+fn runs_joined(ink: &Ink, horizontal: bool, min_len: usize) -> Vec<Band> {
     let (n_rows, n_cols) = if horizontal { (ink.h, ink.w) } else { (ink.w, ink.h) };
     let at = |row: usize, col: usize| if horizontal { ink.at(col, row) } else { ink.at(row, col) };
     struct Open {
@@ -319,10 +331,7 @@ pub fn bands(ink: &Ink, horizontal: bool, min_len: usize) -> Vec<Band> {
         open = next;
     }
     done.extend(open.into_iter().map(|o| o.band));
-    // A stroke is longer than thick: what is left is the cross-section of a
-    // stroke going the other way.
-    let kept: Vec<Band> = done.into_iter().filter(|b| b.length() >= 2 * b.thickness()).collect();
-    without_steps(kept)
+    done
 }
 
 /// A line straightened from a scan has steps along its edges: thin pieces
@@ -374,40 +383,530 @@ fn without_steps(mut bands: Vec<Band>) -> Vec<Band> {
 
 /// A band thicker than this (mm on the paper) is a filled area, not a pen.
 const FILLED: f64 = 0.9;
+/// A letter is this big at least and at most (mm on the paper).
+const GLYPH_MIN: f64 = 0.6;
+const GLYPH_MAX: f64 = 10.0;
+/// Letters of a word are closer than this, in letter heights.
+const GLYPH_GAP: f64 = 0.9;
+/// Ink smaller than this (mm) is dust.
+const DUST: f64 = 0.3;
+/// Pieces of one line broken by a faint copy are joined across this (mm).
+const JOIN_GAP: f64 = 0.6;
+
+/// What a scan gives: the lines and fills of the sheet, and what was set
+/// apart.
+#[derive(Debug, Clone, Default)]
+pub struct Scan {
+    pub raw: Raw,
+    /// Skew undone (°).
+    pub angle: f64,
+    /// Stamps, photographs and blots left out.
+    pub blots: usize,
+}
+
+/// A piece of ink all in one: its box, its pixels and how many of them
+/// touch the paper.
+#[derive(Debug, Clone)]
+struct Blob {
+    x0: usize,
+    y0: usize,
+    x1: usize,
+    y1: usize,
+    n: usize,
+    edge: usize,
+}
+
+impl Blob {
+    fn w(&self) -> usize {
+        self.x1 - self.x0 + 1
+    }
+    fn h(&self) -> usize {
+        self.y1 - self.y0 + 1
+    }
+    fn size(&self) -> usize {
+        self.w().max(self.h())
+    }
+}
+
+/// The pieces of ink (touching across corners too). Labels: 0 paper,
+/// otherwise the index of the piece plus one.
+fn blobs(ink: &Ink) -> (Vec<u32>, Vec<Blob>) {
+    let (w, h) = (ink.w, ink.h);
+    let mut label = vec![0u32; w * h];
+    let mut out = Vec::new();
+    let mut stack = Vec::new();
+    for start in 0..w * h {
+        if ink.px[start] == 0 || label[start] != 0 {
+            continue;
+        }
+        let id = out.len() as u32 + 1;
+        let mut b = Blob { x0: usize::MAX, y0: usize::MAX, x1: 0, y1: 0, n: 0, edge: 0 };
+        label[start] = id;
+        stack.push(start);
+        while let Some(i) = stack.pop() {
+            let (x, y) = (i % w, i / w);
+            b.x0 = b.x0.min(x);
+            b.x1 = b.x1.max(x);
+            b.y0 = b.y0.min(y);
+            b.y1 = b.y1.max(y);
+            b.n += 1;
+            let mut paper = false;
+            for (dx, dy) in [(-1i64, -1i64), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] {
+                let (nx, ny) = (x as i64 + dx, y as i64 + dy);
+                if nx < 0 || ny < 0 || nx >= w as i64 || ny >= h as i64 {
+                    paper = true;
+                    continue;
+                }
+                let j = ny as usize * w + nx as usize;
+                if ink.px[j] == 0 {
+                    paper |= dx == 0 || dy == 0;
+                } else if label[j] == 0 {
+                    label[j] = id;
+                    stack.push(j);
+                }
+            }
+            b.edge += paper as usize;
+        }
+        out.push(b);
+    }
+    (label, out)
+}
+
+/// The holes of a piece of ink: the bits of paper inside it, closed all
+/// round. A stamp or a photograph has many; a letter, a room or a wall few.
+fn holes(label: &[u32], w: usize, b: &Blob, id: u32) -> usize {
+    let (bw, bh) = (b.w() + 2, b.h() + 2);
+    // Paper of the box (one pixel wider all round): not this piece.
+    let paper = |x: usize, y: usize| -> bool {
+        if x == 0 || y == 0 || x == bw - 1 || y == bh - 1 {
+            return true;
+        }
+        label[(b.y0 + y - 1) * w + b.x0 + x - 1] != id
+    };
+    let mut seen = vec![false; bw * bh];
+    let mut count = 0;
+    let mut stack = Vec::new();
+    for start in 0..bw * bh {
+        if seen[start] || !paper(start % bw, start / bw) {
+            continue;
+        }
+        seen[start] = true;
+        stack.push(start);
+        let mut n = 0;
+        while let Some(i) = stack.pop() {
+            n += 1;
+            let (x, y) = (i % bw, i / bw);
+            for (dx, dy) in [(-1i64, 0i64), (1, 0), (0, -1), (0, 1)] {
+                let (nx, ny) = (x as i64 + dx, y as i64 + dy);
+                if nx < 0 || ny < 0 || nx >= bw as i64 || ny >= bh as i64 {
+                    continue;
+                }
+                let j = ny as usize * bw + nx as usize;
+                if !seen[j] && paper(nx as usize, ny as usize) {
+                    seen[j] = true;
+                    stack.push(j);
+                }
+            }
+        }
+        // The first is the paper outside; specks of one or two pixels are grain.
+        if start != 0 && n > 2 {
+            count += 1;
+        }
+    }
+    count
+}
+
+struct Sets(Vec<usize>);
+
+impl Sets {
+    fn find(&mut self, mut i: usize) -> usize {
+        while self.0[i] != i {
+            self.0[i] = self.0[self.0[i]];
+            i = self.0[i];
+        }
+        i
+    }
+    fn join(&mut self, a: usize, b: usize) {
+        let (a, b) = (self.find(a), self.find(b));
+        if a != b {
+            self.0[a] = b;
+        }
+    }
+}
+
+/// The words: letters of about the same height side by side (or one above
+/// the other, for writing turned upright), close together. A letter alone
+/// is not a word: a small square on its own stays a drawing.
+/// Returns for each piece the word it is in, and for each word whether it
+/// is written upright.
+fn words(blobs: &[Blob], skip: &[bool], mm: f64) -> (Vec<Option<usize>>, Vec<bool>) {
+    let (lo, hi) = ((GLYPH_MIN / mm) as usize, (GLYPH_MAX / mm) as usize);
+    let cand: Vec<usize> = (0..blobs.len()).filter(|&i| !skip[i] && (lo..=hi).contains(&blobs[i].size())).collect();
+    let mut sets = Sets((0..blobs.len()).collect());
+    let mut upright_links = vec![0i32; blobs.len()];
+    for upright in [false, true] {
+        // (along, across): x and y for writing along the rows.
+        let span = |b: &Blob| if upright { ((b.y0, b.y1), (b.x0, b.x1)) } else { ((b.x0, b.x1), (b.y0, b.y1)) };
+        let mut order = cand.clone();
+        order.sort_by_key(|&i| span(&blobs[i]).0 .0);
+        for (k, &a) in order.iter().enumerate() {
+            let ((a0, a1), (c0, c1)) = span(&blobs[a]);
+            let ha = c1 - c0 + 1;
+            for &b in &order[k + 1..] {
+                let ((b0, _), (d0, d1)) = span(&blobs[b]);
+                if b0 > a1 + (GLYPH_GAP * hi as f64) as usize {
+                    break;
+                }
+                let hb = d1 - d0 + 1;
+                let (small, big) = (ha.min(hb) as f64, ha.max(hb) as f64);
+                if big > 2.5 * small {
+                    continue;
+                }
+                let gap = b0.saturating_sub(a1 + 1) as f64;
+                let overlap = (c1.min(d1) as f64 - c0.max(d0) as f64 + 1.0).max(0.0);
+                if gap <= GLYPH_GAP * big && overlap >= 0.5 * small {
+                    let _ = a0;
+                    sets.join(a, b);
+                    let v = if upright { 1 } else { -1 };
+                    upright_links[a] += v;
+                    upright_links[b] += v;
+                }
+            }
+        }
+    }
+    let mut members: std::collections::HashMap<usize, Vec<usize>> = std::collections::HashMap::new();
+    for &i in &cand {
+        let r = sets.find(i);
+        members.entry(r).or_default().push(i);
+    }
+    let mut word = vec![None; blobs.len()];
+    let mut upright = Vec::new();
+    let mut boxes: Vec<(usize, usize, usize, usize, usize)> = Vec::new();
+    for (_, m) in members {
+        if m.len() < 2 {
+            continue;
+        }
+        let id = upright.len();
+        upright.push(m.iter().map(|&i| upright_links[i]).sum::<i32>() > 0);
+        let (mut x0, mut y0, mut x1, mut y1, mut th) = (usize::MAX, usize::MAX, 0, 0, 0);
+        for &i in &m {
+            let b = &blobs[i];
+            word[i] = Some(id);
+            x0 = x0.min(b.x0);
+            y0 = y0.min(b.y0);
+            x1 = x1.max(b.x1);
+            y1 = y1.max(b.y1);
+            th = th.max(if upright[id] { b.w() } else { b.h() });
+        }
+        boxes.push((x0, y0, x1, y1, th));
+    }
+    // Dots and accents inside a word, or just by it, are of the word.
+    for (i, b) in blobs.iter().enumerate() {
+        if skip[i] || word[i].is_some() || b.size() > lo.max(1) * 3 {
+            continue;
+        }
+        for (id, &(x0, y0, x1, y1, th)) in boxes.iter().enumerate() {
+            let m = th / 2;
+            if b.x0 + m >= x0 && b.x1 <= x1 + m && b.y0 + m >= y0 && b.y1 <= y1 + m && b.size() * 2 <= th.max(2) {
+                word[i] = Some(id);
+                break;
+            }
+        }
+    }
+    (word, upright)
+}
+
+/// A straight piece found in the scan, in pixels (rows downwards).
+#[derive(Debug, Clone, Copy)]
+struct Piece {
+    a: [f64; 2],
+    b: [f64; 2],
+    /// Width in pixels.
+    w: f64,
+}
+
+impl Piece {
+    fn len(&self) -> f64 {
+        ((self.b[0] - self.a[0]).powi(2) + (self.b[1] - self.a[1]).powi(2)).sqrt()
+    }
+}
+
+/// Joins pieces of the same line: on the same line within `tol`, and with a
+/// gap of at most `gap` between them (or overlapping).
+fn join_pieces(pieces: Vec<Piece>, tol: f64, gap: f64) -> Vec<Piece> {
+    let (mut flat, mut upright, mut other) = (Vec::new(), Vec::new(), Vec::new());
+    for p in pieces {
+        if p.a[1] == p.b[1] {
+            flat.push(p);
+        } else if p.a[0] == p.b[0] {
+            upright.push(p);
+        } else {
+            other.push(p);
+        }
+    }
+    // Along the rows (or the columns): sorted across, then along.
+    let along_axis = |v: Vec<Piece>, ax: usize| -> Vec<Piece> {
+        let cr = 1 - ax;
+        let mut v = v;
+        v.sort_by(|p, q| p.a[cr].total_cmp(&q.a[cr]));
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < v.len() {
+            // A run of pieces at about the same height.
+            let mut j = i + 1;
+            while j < v.len() && v[j].a[cr] - v[j - 1].a[cr] <= tol {
+                j += 1;
+            }
+            let mut run: Vec<Piece> = v[i..j].to_vec();
+            for p in &mut run {
+                if p.a[ax] > p.b[ax] {
+                    std::mem::swap(&mut p.a, &mut p.b);
+                }
+            }
+            run.sort_by(|p, q| p.a[ax].total_cmp(&q.a[ax]));
+            let mut cur = run[0];
+            let mut sum = (cur.a[cr] * cur.len(), cur.w * cur.len(), cur.len());
+            let flush = |cur: &mut Piece, sum: (f64, f64, f64), out: &mut Vec<Piece>| {
+                if sum.2 > 0.0 {
+                    cur.a[cr] = sum.0 / sum.2;
+                    cur.b[cr] = cur.a[cr];
+                    cur.w = sum.1 / sum.2;
+                }
+                out.push(*cur);
+            };
+            for p in &run[1..] {
+                let thin_vs_thick = p.w > 2.5 * cur.w.max(1.0) || cur.w > 2.5 * p.w.max(1.0);
+                if p.a[ax] <= cur.b[ax] + gap && !thin_vs_thick {
+                    cur.b[ax] = cur.b[ax].max(p.b[ax]);
+                    let l = p.len();
+                    sum = (sum.0 + p.a[cr] * l, sum.1 + p.w * l, sum.2 + l);
+                } else {
+                    flush(&mut cur, sum, &mut out);
+                    cur = *p;
+                    sum = (cur.a[cr] * cur.len(), cur.w * cur.len(), cur.len());
+                }
+            }
+            flush(&mut cur, sum, &mut out);
+            i = j;
+        }
+        out
+    };
+    let mut out = along_axis(flat, 0);
+    out.extend(along_axis(upright, 1));
+    // Oblique pieces: few, compared two by two.
+    let mut other = other;
+    loop {
+        other.sort_by(|p, q| q.len().total_cmp(&p.len()));
+        let mut used = vec![false; other.len()];
+        let mut next = Vec::new();
+        let mut merged = false;
+        for i in 0..other.len() {
+            if used[i] {
+                continue;
+            }
+            used[i] = true;
+            let mut s = other[i];
+            for j in i + 1..other.len() {
+                if used[j] {
+                    continue;
+                }
+                let t = other[j];
+                let l = s.len();
+                let u = [(s.b[0] - s.a[0]) / l, (s.b[1] - s.a[1]) / l];
+                let rel = |p: [f64; 2]| [p[0] - s.a[0], p[1] - s.a[1]];
+                let off = |p: [f64; 2]| (u[0] * rel(p)[1] - u[1] * rel(p)[0]).abs();
+                let at = |p: [f64; 2]| u[0] * rel(p)[0] + u[1] * rel(p)[1];
+                if off(t.a).max(off(t.b)) > tol || t.w > 2.5 * s.w.max(1.0) || s.w > 2.5 * t.w.max(1.0) {
+                    continue;
+                }
+                let (lo, hi) = (at(t.a).min(at(t.b)), at(t.a).max(at(t.b)));
+                if lo > l + gap || hi < -gap {
+                    continue;
+                }
+                let (from, to) = (lo.min(0.0), hi.max(l));
+                let a0 = s.a;
+                s.w = (s.w * l + t.w * t.len()) / (l + t.len());
+                s.a = [a0[0] + u[0] * from, a0[1] + u[1] * from];
+                s.b = [a0[0] + u[0] * to, a0[1] + u[1] * to];
+                used[j] = true;
+                merged = true;
+            }
+            next.push(s);
+        }
+        other = next;
+        if !merged {
+            break;
+        }
+    }
+    out.extend(other);
+    out
+}
 
 /// From a picture to the paths of a page, in mm on the paper.
-/// `dpi`: pixels per inch. Returns the content and the skew undone (°).
-pub fn vectorize(g: &Gray, dpi: f64) -> (Raw, f64) {
+/// `dpi`: pixels per inch.
+///
+/// 1. The ink is straightened and cut into pieces that hold together.
+/// 2. Stamps and photographs (dense, grainy pieces) are left out; letters
+///    side by side make words, kept apart from the drawing.
+/// 3. Thick parts (filled wall sections) become fills.
+/// 4. The rest is thinned to its middle line and followed: straight
+///    pieces at any angle, with the width of the pen.
+pub fn vectorize(g: &Gray, dpi: f64) -> Scan {
     let ink0 = ink(g);
     // Less than 0.1° moves a line by under 2 px across a sheet: left as it is.
     let angle = Some(skew(&ink0)).filter(|a| a.abs() >= 0.1).unwrap_or(0.0);
     let ink = rotate(&ink0, angle);
+    drop(ink0);
     let mm = 25.4 / dpi;
-    // Strokes at least 2 mm long on the paper.
-    let min_len = ((2.0 / mm) as usize).max(8);
-    let h = ink.h as f64;
-    let to_mm = |x: f64, y: f64| -> P2 { [x * mm, (h - y) * mm] };
-    let mut raw = Raw { size: [ink.w as f64 * mm, h * mm], ..Raw::default() };
-    for horizontal in [true, false] {
-        for b in bands(&ink, horizontal, min_len) {
-            let t = b.thickness() as f64;
-            let mid = (b.lo + b.hi) as f64 / 2.0 + 0.5;
-            let (from, to) = (b.from as f64, b.to as f64);
-            let (lo, hi) = (b.lo as f64, b.hi as f64 + 1.0);
-            if t * mm > FILLED {
-                let ring = if horizontal {
-                    vec![to_mm(from, lo), to_mm(to, lo), to_mm(to, hi), to_mm(from, hi)]
-                } else {
-                    vec![to_mm(lo, from), to_mm(hi, from), to_mm(hi, to), to_mm(lo, to)]
-                };
-                raw.fills.push(Fill { rings: vec![ring], color: crate::pdf::BLACK, pattern: false, order: 0 });
-            } else {
-                let pts = if horizontal { vec![to_mm(from, mid), to_mm(to, mid)] } else { vec![to_mm(mid, from), to_mm(mid, to)] };
-                raw.strokes.push(Stroke { pts, closed: false, width: t * mm, color: crate::pdf::BLACK, order: 0 });
+    let (w, h) = (ink.w, ink.h);
+    let to_mm = |p: [f64; 2]| -> P2 { [p[0] * mm, (h as f64 - p[1]) * mm] };
+    let mut out = Scan { raw: Raw { size: [w as f64 * mm, h as f64 * mm], scanned: true, ..Raw::default() }, angle, blots: 0 };
+
+    // 1–2. Pieces: dust, blots, letters.
+    let (label, blobs) = blobs(&ink);
+    let dust = (DUST / mm).max(2.0) as usize;
+    let mut skip = vec![false; blobs.len()];
+    for (i, b) in blobs.iter().enumerate() {
+        let dense = b.n as f64 >= 0.2 * (b.w() * b.h()) as f64;
+        let size = b.size() as f64 * mm;
+        if b.size() < dust {
+            skip[i] = true;
+        } else if (4.0..=60.0).contains(&size) && dense && b.edge as f64 >= 0.15 * b.n as f64 && holes(&label, w, b, i as u32 + 1) >= 12 {
+            skip[i] = true;
+            out.blots += 1;
+        }
+    }
+    let (word_of, upright) = words(&blobs, &skip, mm);
+
+    // 3. Thick parts of the drawing (not of the letters).
+    let drawing: Vec<u8> = (0..w * h)
+        .map(|i| {
+            let l = label[i] as usize;
+            (l != 0 && !skip[l - 1] && word_of[l - 1].is_none()) as u8
+        })
+        .collect();
+    let depth = crate::trace::chamfer(&drawing, w, h, true);
+    let r3 = (3.0 * FILLED / mm / 2.0).round() as u16;
+    let not_core: Vec<u8> = depth.iter().map(|&d| (d < r3) as u8).collect();
+    let to_core = crate::trace::chamfer(&not_core, w, h, false);
+    let thick: Vec<u8> = (0..w * h).map(|i| (drawing[i] != 0 && to_core[i] <= r3 + 4) as u8).collect();
+    let thick_ink = Ink { w, h, px: thick };
+    for b in runs_joined(&thick_ink, true, 1) {
+        let (from, to, lo, hi) = (b.from as f64, b.to as f64, b.lo as f64, b.hi as f64 + 1.0);
+        if (to - from) * (hi - lo) * mm * mm < 0.5 {
+            continue;
+        }
+        let ring = vec![to_mm([from, lo]), to_mm([to, lo]), to_mm([to, hi]), to_mm([from, hi])];
+        out.raw.fills.push(Fill { rings: vec![ring], color: crate::pdf::BLACK, pattern: false, order: 0 });
+    }
+
+    // 4. Middle lines, of the drawing and of the letters.
+    let mut sk: Vec<u8> = (0..w * h)
+        .map(|i| {
+            let l = label[i] as usize;
+            (l != 0 && !skip[l - 1] && thick_ink.px[i] == 0) as u8
+        })
+        .collect();
+    drop(thick_ink);
+    let depth_all = {
+        let all: Vec<u8> = (0..w * h).map(|i| (label[i] != 0) as u8).collect();
+        crate::trace::chamfer(&all, w, h, true)
+    };
+    crate::trace::thin(&mut sk, w, h);
+    let paths = crate::trace::trace(&sk, w, h);
+    drop(sk);
+    let speck = 0.5 / mm;
+    let mut pieces = Vec::new();
+    let mut word_strokes: Vec<Vec<Stroke>> = vec![Vec::new(); upright.len()];
+    for p in paths {
+        let len: f64 = p.pts.windows(2).map(|s| ((s[1][0] - s[0][0]).powi(2) + (s[1][1] - s[0][1]).powi(2)).sqrt()).sum();
+        let mut d: Vec<u16> = p.px.iter().map(|&i| depth_all[i]).collect();
+        d.sort_unstable();
+        let half = d.get(d.len() / 2).map_or(3.0, |&v| v as f64 / 3.0);
+        let width = (2.0 * half - 1.0).max(1.0);
+        let word = p.px.first().and_then(|&i| word_of[label[i] as usize - 1]);
+        let free = p.free.iter().filter(|f| **f).count();
+        if word.is_none() {
+            // Dust left by thinning, and short spurs at the side of a line.
+            if free == 2 && len < speck || free == 1 && len < (1.5 * width).max(4.0) || len < 1.0 {
+                continue;
+            }
+        }
+        let mut pts = p.pts.clone();
+        // Thinning shortens a loose end by half the pen and a pixel.
+        for (k, f) in p.free.iter().enumerate() {
+            if !*f || pts.len() < 2 {
+                continue;
+            }
+            let n = pts.len();
+            let (end, back) = if k == 0 { (0, 5.min(n - 1)) } else { (n - 1, n - 1 - 5.min(n - 1)) };
+            let (dx, dy) = (pts[end][0] - pts[back][0], pts[end][1] - pts[back][1]);
+            let l = (dx * dx + dy * dy).sqrt();
+            if l > 0.0 {
+                let ext = width / 2.0 + 1.0;
+                pts[end] = [pts[end][0] + dx / l * ext, pts[end][1] + dy / l * ext];
+            }
+        }
+        let keep = crate::trace::simplify(&pts, 1.2_f64.max(0.1 / mm));
+        let mut v: Vec<[f64; 2]> = keep.iter().map(|&i| pts[i]).collect();
+        // A corner cut short by thinning: the two sides meet again.
+        let mut k = 1;
+        while k + 2 < v.len() {
+            let short = ((v[k + 1][0] - v[k][0]).powi(2) + (v[k + 1][1] - v[k][1]).powi(2)).sqrt() < (2.5f64).max(width);
+            if short {
+                if let Some(x) = crate::trace::intersect(v[k - 1], v[k], v[k + 1], v[k + 2]) {
+                    let near = ((x[0] - v[k][0]).powi(2) + (x[1] - v[k][1]).powi(2)).sqrt() < 3.0 * width.max(2.0);
+                    if near {
+                        v[k] = x;
+                        v.remove(k + 1);
+                        continue;
+                    }
+                }
+            }
+            k += 1;
+        }
+        match word {
+            Some(id) => word_strokes[id].push(Stroke { pts: v.iter().map(|&q| to_mm(q)).collect(), closed: false, width: width * mm, color: crate::pdf::BLACK, order: 0 }),
+            None => {
+                for s in v.windows(2) {
+                    let (mut a, mut b) = (s[0], s[1]);
+                    // Lines that are straight across the sheet but for a
+                    // pixel or two are made exactly so.
+                    if (a[1] - b[1]).abs() <= 2.0 && (a[0] - b[0]).abs() > 4.0 {
+                        let y = (a[1] + b[1]) / 2.0;
+                        a[1] = y;
+                        b[1] = y;
+                    } else if (a[0] - b[0]).abs() <= 2.0 && (a[1] - b[1]).abs() > 4.0 {
+                        let x = (a[0] + b[0]) / 2.0;
+                        a[0] = x;
+                        b[0] = x;
+                    }
+                    pieces.push(Piece { a, b, w: width });
+                }
             }
         }
     }
-    (raw, angle)
+    drop(depth_all);
+    for p in join_pieces(pieces, 1.5, JOIN_GAP / mm) {
+        if p.len() < 1.0 {
+            continue;
+        }
+        out.raw.strokes.push(Stroke { pts: vec![to_mm(p.a), to_mm(p.b)], closed: false, width: p.w * mm, color: crate::pdf::BLACK, order: 0 });
+    }
+    for (id, strokes) in word_strokes.into_iter().enumerate() {
+        if strokes.is_empty() {
+            continue;
+        }
+        let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+        for s in &strokes {
+            for p in &s.pts {
+                lo = [lo[0].min(p[0]), lo[1].min(p[1])];
+                hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+            }
+        }
+        out.raw.words.push(Word { strokes, min: lo, max: hi, upright: upright[id] });
+    }
+    out
 }
 
 #[cfg(test)]
@@ -484,12 +983,14 @@ mod tests {
     fn thin_lines_and_thick_walls() {
         // 300 dpi: a 0.25 mm line (3 px) and a 3 mm wall (35 px), 100 mm long.
         let g = sheet(1400, 600, &[(100, 100, 1181, 3), (100, 300, 1181, 35), (100, 100, 3, 235)]);
-        let (raw, angle) = vectorize(&g, 300.0);
+        let Scan { raw, angle, .. } = vectorize(&g, 300.0);
         assert!(angle.abs() < 0.05, "{angle}");
         assert_eq!(raw.fills.len(), 1, "{:?}", raw.fills);
         assert_eq!(raw.strokes.len(), 2, "{:?}", raw.strokes);
         let line = raw.strokes.iter().find(|s| s.pts[0][1] == s.pts[1][1]).unwrap();
         assert!((line.width - 0.254).abs() < 0.01);
-        assert!(((line.pts[1][0] - line.pts[0][0]) - 100.0).abs() < 0.2);
+        // From the middle of the corner to the far end: 100 mm less half the pen.
+        let len = (line.pts[1][0] - line.pts[0][0]).abs();
+        assert!((len - 99.87).abs() < 0.15, "{len} {:?}", raw.strokes);
     }
 }

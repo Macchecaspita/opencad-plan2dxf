@@ -10,7 +10,7 @@ Plugin per [Open CAD Studio](https://github.com/HakanSeven12/OpenCADStudio),
 
 > **Versione di test (0.x).** Oggi legge i **PDF vettoriali** stampati da un CAD
 > e li porta a grandezza reale seguendo i valori delle quote. Dalle **scansioni**
-> (JPG, PNG, TIFF, PDF scansionati) ricava già muri e linee, raddrizzando il foglio;
+> (JPG, PNG, TIFF, PDF scansionati) ricava già muri, linee e scritte, raddrizzando il foglio;
 > la lettura dei numeri delle quote nelle scansioni è il prossimo passo.
 > Le altre funzioni sono in arrivo: vedi [Programma dei lavori](#programma-dei-lavori).
 
@@ -29,7 +29,7 @@ plan2dxf pianta.pdf                 # scala e unità ricavate dalle quote
 plan2dxf pianta.pdf --scala 100 --unita m --solo-scala
 ```
 
-## Cosa fa oggi (0.4)
+## Cosa fa oggi (0.5)
 
 Da un **PDF vettoriale**, quello che si ottiene stampando in PDF da un CAD:
 
@@ -63,10 +63,13 @@ JPG, PNG, TIFF e PDF scansionati (immagini JPEG, compresse o fax bianco e nero):
 
 1. **Inchiostro e carta.** Ogni punto è inchiostro se è nettamente più scuro della carta intorno: una fotocopia più grigia da un lato, o con un'ombra, si legge lo stesso.
 2. **Raddrizzamento.** Il foglio storto (fino a ±15°) viene raddrizzato: l'angolo è quello a cui le linee del disegno si allineano meglio.
-3. **Linee e muri.** Le linee orizzontali e verticali diventano segmenti, con il loro spessore. I tratti spessi (sezioni dei muri campite) vanno su MURI, quelli sottili su ALTRO. I piccoli "gradini" lungo i bordi raddrizzati vengono assorbiti.
-4. **Risoluzione.** I dpi sono letti dal file (o, nei PDF, dalla dimensione dell'immagine sulla pagina); altrimenti si presume 300 dpi. Si possono indicare con `--dpi`.
+3. **Scritte e timbri.** Le lettere vicine e della stessa altezza (anche scritte in verticale) formano parole: vanno sul layer TESTI così come sono disegnate, senza confondersi col disegno. Timbri e marche da bollo vengono lasciati fuori.
+4. **Linee.** I tratti spessi (sezioni dei muri campite) diventano campiture su MURI. Il resto viene assottigliato fino alla sua linea di mezzo e seguito: le linee escono dritte a qualsiasi angolo, con il loro spessore; i pezzi di una linea interrotta da una fotocopia sbiadita vengono riuniti.
+5. **Muri a due linee.** Nei disegni a mano i muri sono due linee con il bianco in mezzo: due linee parallele affacciate, a distanza di spessore di muro e senza nulla in mezzo, vanno su MURI. Una serie di linee equidistanti (i gradini di una scala) non è un muro.
+6. **Linee di quota.** La linea su cui sta scritto un valore, anche se spezzata o interrotta dal numero, va su QUOTE.
+7. **Risoluzione.** I dpi sono letti dal file (o, nei PDF, dalla dimensione dell'immagine sulla pagina); altrimenti si presume 300 dpi. Si possono indicare con `--dpi`.
 
-Limiti di oggi per le scansioni: niente linee oblique e archi, niente correzione della prospettiva delle foto, e le quote non si leggono ancora, quindi la scala va indicata.
+Limiti di oggi per le scansioni: le quote non si leggono ancora, quindi la scala va indicata; gli archi escono come tanti segmenti; nei prospetti e nelle planimetrie anche altre coppie di linee parallele finiscono su MURI; una scritta che tocca una linea (una sottolineatura) resta disegno; niente correzione della prospettiva delle foto.
 
 Limite di oggi: l'adattamento vale per tutto il foglio. Una quota orizzontale sposta le stesse X in tutta la pianta. Le quote oblique vengono solo controllate.
 
@@ -77,7 +80,7 @@ Quando qualcosa non si può leggere lo dice. Per esempio: tutte le linee hanno l
 1. ✅ **PDF vettoriale → DXF** con layer MURI, QUOTE, TESTI e ALTRO; pagina web, riga di comando e plugin.
    ✅ Spessori e colori delle penne, retini su un layer apposito.
 2. ✅ **Misure dalle quote**: scala e unità ricavate dai valori, geometria adattata perché ogni quota misuri il suo valore, elenco delle quote che si contraddicono.
-3. **Scansioni e foto** (JPG, PNG, TIFF, PDF scansionati): ✅ raddrizzamento e vettorializzazione di linee orizzontali e verticali; da fare la lettura dei numeri (OCR), le linee oblique e gli archi.
+3. **Scansioni e foto** (JPG, PNG, TIFF, PDF scansionati): ✅ raddrizzamento, linee a qualsiasi angolo, scritte separate dal disegno, muri a due linee, linee di quota; da fare la lettura dei numeri (OCR) e gli archi.
 4. **Fotocopie a pezzi**: più fogli A4 o A3 di una tavola A1 o A0, ricomposti in una sola tavola, anche se leggermente ruotati o rimpiccioliti.
 5. **Più viste nello stesso foglio**: piante e sezioni separate e trattate una per una.
 6. **Prospetti** senza quote: larghezze dalle piante e altezze dalle sezioni, con abbinamento assistito.

@@ -117,7 +117,9 @@ struct Seg {
 /// Classifies the content of a page.
 pub fn classify(raw: &Raw) -> Drawing {
     let mut d = Drawing::default();
-    let wall_pen = self::wall_pen(raw);
+    // In a scan the width of a line is too rough to tell the pens apart:
+    // the walls are found as pairs of lines.
+    let wall_pen = if raw.scanned { None } else { self::wall_pen(raw) };
     let heavy_exists = wall_pen.is_some();
     let wall_pen = wall_pen.unwrap_or(f64::INFINITY);
 
@@ -140,7 +142,15 @@ pub fn classify(raw: &Raw) -> Drawing {
         // A wall section: a large black or grey fill. Its outline is the
         // wall's, so it goes on the wall layer as lines too.
         let wall = !f.pattern && area >= MIN_WALL_FILL && wall_fill_colour(f.color);
-        let layer = if wall { Layer::Walls } else { Layer::Hatches };
+        // In a scan a small black fill is a thick stroke (a dot, a blot of
+        // ink), not a hatch.
+        let layer = if wall {
+            Layer::Walls
+        } else if raw.scanned && !f.pattern && wall_fill_colour(f.color) {
+            Layer::Other
+        } else {
+            Layer::Hatches
+        };
         d.hatches.push(Hatch { rings: f.rings.clone(), color: f.color, layer });
         if !wall {
             continue;
@@ -197,8 +207,27 @@ pub fn classify(raw: &Raw) -> Drawing {
         d.dimensions.push(Dimension { a, b, text: t.value.trim().to_string(), value, label });
     }
 
+    // Words of a scan: the lines they sit on are dimension lines.
+    let dimension_lines = lines_by_words(&mut segs, &raw.words);
+
     let pattern = mark_patterns(&mut segs);
+    // No pen for the walls: walls drawn as two lines.
+    let paired = if heavy_exists { 0 } else { walls_by_pairs(&mut segs) };
     d.lines = segs.into_iter().map(|s| Line { a: s.a, b: s.b, layer: s.layer, width: s.width, color: s.color }).collect();
+    // The words of a scan, drawn as they are on the text layer.
+    for wd in &raw.words {
+        for s in &wd.strokes {
+            for p in s.pts.windows(2) {
+                d.lines.push(Line { a: p[0], b: p[1], layer: Layer::Texts, width: s.width, color: s.color });
+            }
+        }
+    }
+    if !raw.words.is_empty() {
+        d.notes.push(format!(
+            "Scritte: {} parole riconosciute come testo e messe sul layer TESTI così come sono disegnate; {dimension_lines} di queste stanno su una linea, che va sul layer QUOTE.",
+            raw.words.len()
+        ));
+    }
     let coloured = d.hatches.iter().filter(|h| h.layer == Layer::Hatches).count();
     if coloured > 0 || pattern > 0 {
         d.notes.push(format!(
@@ -208,10 +237,12 @@ pub fn classify(raw: &Raw) -> Drawing {
 
     if raw.strokes.is_empty() && raw.fills.is_empty() && raw.images > 0 {
         d.notes.push("La pagina contiene solo immagini: è una scansione. La lettura delle scansioni arriverà in una prossima versione.".into());
+    } else if !heavy_exists && paired > 0 {
+        d.notes.push(format!("Nessuna penna è nettamente più pesante delle altre: i muri sono riconosciuti come coppie di linee parallele ({paired} linee su MURI)."));
     } else if !heavy_exists && wall_fills == 0 {
-        d.notes.push("Nessuna penna è nettamente più pesante delle altre: i muri non si distinguono dalla penna. Il riconoscimento delle coppie di linee parallele arriverà in una prossima versione.".into());
+        d.notes.push("Nessuna penna è nettamente più pesante delle altre e nessuna coppia di linee parallele sembra un muro: i muri non sono stati riconosciuti.".into());
     }
-    if raw.texts.is_empty() && !raw.strokes.is_empty() {
+    if raw.texts.is_empty() && raw.words.is_empty() && !raw.strokes.is_empty() {
         d.notes.push("Il PDF non contiene testi: probabilmente le scritte sono disegnate a linee. Le quote non si possono leggere senza riconoscimento ottico (prossima versione).".into());
     }
     d
@@ -340,6 +371,241 @@ fn pattern_edges(segs: &mut [Seg]) -> usize {
         segs[i].layer = Layer::Hatches;
     }
     found.len()
+}
+
+/// Puts on the dimension layer the lines a scanned word sits on or beside,
+/// running its way: the dimension lines, whose values are not read yet.
+/// Returns how many words found their line.
+fn lines_by_words(segs: &mut [Seg], words: &[crate::pdf::Word]) -> usize {
+    let mut found = 0;
+    // The straight lines, to see what is around a word.
+    let lines: Vec<(P2, P2)> = segs.iter().filter(|s| matches!(s.layer, Layer::Other | Layer::Walls)).map(|s| (s.a, s.b)).collect();
+    for wd in words {
+        let dir = if wd.upright { [0.0, 1.0] } else { [1.0, 0.0] };
+        let (th, len) = if wd.upright { (wd.max[0] - wd.min[0], wd.max[1] - wd.min[1]) } else { (wd.max[1] - wd.min[1], wd.max[0] - wd.min[0]) };
+        let c = [(wd.min[0] + wd.max[0]) / 2.0, (wd.min[1] + wd.max[1]) / 2.0];
+        let mut any = false;
+        for s in segs.iter_mut() {
+            if s.layer != Layer::Other {
+                continue;
+            }
+            let v = sub(s.b, s.a);
+            let l = dot(v, v).sqrt();
+            if l < th {
+                continue;
+            }
+            let u = [v[0] / l, v[1] / l];
+            // A value written across its line, in a gap of it: the line
+            // runs through the word and stops just before it.
+            if dot(u, dir).abs() < 0.05 && !wd.upright && len >= 3.0 * th {
+                let through = cross(u, sub(c, s.a)).abs() < len / 2.0;
+                let at = dot(sub(c, s.a), u);
+                let reach = (2.0 * th).max(2.0);
+                if through && at > -th / 2.0 - reach && at < l + th / 2.0 + reach && (at < 0.0 || at > l) {
+                    s.layer = Layer::Dimensions;
+                    any = true;
+                }
+                continue;
+            }
+            if cross(v, dir).abs() / l > 0.05 {
+                continue;
+            }
+            // Across: the word on the line or just beside it.
+            if cross(u, sub(c, s.a)).abs() > 1.2 * th {
+                continue;
+            }
+            // Along: the line reaches the word.
+            let at = dot(sub(c, s.a), u);
+            let reach = (2.0 * th).max(2.0);
+            let (lo, hi) = (at - len / 2.0 - reach, at + len / 2.0 + reach);
+            if hi < 0.0 || lo > l {
+                continue;
+            }
+            // A word beside the line with another line just past it is
+            // between two lines (a mark inside a wall, a window): the line is
+            // not a dimension line. A word on the line is.
+            let side = cross(u, sub(c, s.a));
+            if side.abs() >= 0.3 * th {
+                let boxed = lines.iter().any(|&(qa, qb)| {
+                    let (o1, o2) = (cross(u, sub(qa, s.a)), cross(u, sub(qb, s.a)));
+                    let (t1, t2) = (dot(sub(qa, s.a), u), dot(sub(qb, s.a), u));
+                    (o1 - o2).abs() < 0.2
+                        && o1 * side > 0.0
+                        && o1.abs() > side.abs()
+                        && o1.abs() <= side.abs() + 2.5 * th
+                        && t1.max(t2) > at - len / 2.0
+                        && t1.min(t2) < at + len / 2.0
+                });
+                if boxed {
+                    continue;
+                }
+            }
+            s.layer = Layer::Dimensions;
+            any = true;
+        }
+        found += any as usize;
+    }
+    // A dimension line broken in pieces (a faint copy, a chain of values):
+    // the pieces in line with a dimension line, not far from it, are of it.
+    // Middles of the words and their height: a dimension line goes on
+    // past the value written in a gap of it.
+    let marks: Vec<(P2, f64)> = words
+        .iter()
+        .map(|w| ([(w.min[0] + w.max[0]) / 2.0, (w.min[1] + w.max[1]) / 2.0], if w.upright { w.max[0] - w.min[0] } else { w.max[1] - w.min[1] }))
+        .collect();
+    for _ in 0..20 {
+        let dims: Vec<(P2, P2)> = segs.iter().filter(|s| s.layer == Layer::Dimensions).map(|s| (s.a, s.b)).collect();
+        let mut more = false;
+        for s in segs.iter_mut() {
+            if s.layer != Layer::Other || dist(s.a, s.b) < 0.5 {
+                continue;
+            }
+            let joined = dims.iter().any(|&(a, b)| {
+                let v = sub(b, a);
+                let l = dot(v, v).sqrt();
+                let u = [v[0] / l, v[1] / l];
+                let off = |p: P2| cross(u, sub(p, a)).abs();
+                let (t1, t2) = (dot(sub(s.a, a), u), dot(sub(s.b, a), u));
+                let gap = (t1.min(t2) - l).max(-t1.max(t2)).max(0.0);
+                // The stretch between them, along the dimension line.
+                let (g0, g1) = if t1.min(t2) > l { (l, t1.min(t2)) } else { (t1.max(t2), 0.0) };
+                let word_between = marks.iter().any(|&(c, th)| {
+                    let t = dot(sub(c, a), u);
+                    off(c) < 0.6 * th.max(1.0) && t > g0 && t < g1
+                });
+                off(s.a) < 0.3 && off(s.b) < 0.3 && (gap <= 6.0 || word_between && gap <= 40.0)
+            });
+            if joined {
+                s.layer = Layer::Dimensions;
+                more = true;
+            }
+        }
+        if !more {
+            break;
+        }
+    }
+    found
+}
+
+/// Wall thickness on the paper (mm): from a thin partition at 1:200 to a
+/// thick wall at 1:50 (80 cm at 1:100).
+const WALL_GAP: (f64, f64) = (0.4, 8.0);
+/// Lines shorter than this (mm) are not the side of a wall.
+const WALL_SIDE: f64 = 1.5;
+
+/// Walls drawn as two lines, the wall between them left white (as in hand
+/// drawings and many scans): pairs of parallel lines facing each other,
+/// nothing in between, a wall's thickness apart. A run of three or more
+/// lines evenly spaced (the treads of a stair, a hatch) is not a wall.
+/// Returns how many lines it moved to the wall layer.
+fn walls_by_pairs(segs: &mut [Seg]) -> usize {
+    struct L {
+        i: usize,
+        a: P2,
+        u: P2,
+        len: f64,
+    }
+    let lines: Vec<L> = segs
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| matches!(s.layer, Layer::Other | Layer::Walls))
+        .filter_map(|(i, s)| {
+            let v = sub(s.b, s.a);
+            let len = dot(v, v).sqrt();
+            (len >= WALL_SIDE).then(|| L { i, a: s.a, u: [v[0] / len, v[1] / len], len })
+        })
+        .collect();
+    // For each line, the lines parallel to it: offset across, stretch along.
+    let facing = |p: &L, q: &L| -> Option<(f64, f64, f64)> {
+        if cross(p.u, q.u).abs() > 0.02 {
+            return None;
+        }
+        let qb = [q.a[0] + q.u[0] * q.len, q.a[1] + q.u[1] * q.len];
+        let (d1, d2) = (cross(p.u, sub(q.a, p.a)), cross(p.u, sub(qb, p.a)));
+        if d1 * d2 <= 0.0 {
+            return None;
+        }
+        let (t1, t2) = (dot(sub(q.a, p.a), p.u), dot(sub(qb, p.a), p.u));
+        let (lo, hi) = (t1.min(t2).max(0.0), t1.max(t2).min(p.len));
+        (hi > lo).then_some(((d1 + d2) / 2.0, lo, hi))
+    };
+    // Grid of the lines by their middle, to look only nearby.
+    let cell = 20.0;
+    let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+    for (k, l) in lines.iter().enumerate() {
+        let (x0, x1) = (l.a[0].min(l.a[0] + l.u[0] * l.len), l.a[0].max(l.a[0] + l.u[0] * l.len));
+        let (y0, y1) = (l.a[1].min(l.a[1] + l.u[1] * l.len), l.a[1].max(l.a[1] + l.u[1] * l.len));
+        for gx in ((x0 - WALL_GAP.1) / cell).floor() as i64..=((x1 + WALL_GAP.1) / cell).floor() as i64 {
+            for gy in ((y0 - WALL_GAP.1) / cell).floor() as i64..=((y1 + WALL_GAP.1) / cell).floor() as i64 {
+                grid.entry((gx, gy)).or_default().push(k);
+            }
+        }
+    }
+    let near = |p: &L| -> Vec<usize> {
+        let (gx, gy) = ((p.a[0] / cell).floor() as i64, (p.a[1] / cell).floor() as i64);
+        let (ex, ey) = (((p.a[0] + p.u[0] * p.len) / cell).floor() as i64, ((p.a[1] + p.u[1] * p.len) / cell).floor() as i64);
+        let mut v: Vec<usize> = Vec::new();
+        for x in gx.min(ex)..=gx.max(ex) {
+            for y in gy.min(ey)..=gy.max(ey) {
+                v.extend(grid.get(&(x, y)).into_iter().flatten());
+            }
+        }
+        v.sort_unstable();
+        v.dedup();
+        v
+    };
+    // Pairs facing each other: (line, other, gap with its side).
+    let mut pairs: Vec<(usize, usize, f64)> = Vec::new();
+    for (k, p) in lines.iter().enumerate() {
+        let others = near(p);
+        for &m in &others {
+            if m <= k {
+                continue;
+            }
+            let q = &lines[m];
+            let Some((gap, lo, hi)) = facing(p, q) else { continue };
+            let ov = hi - lo;
+            if !(WALL_GAP.0..=WALL_GAP.1).contains(&gap.abs()) || ov < WALL_SIDE.max(0.3 * p.len.min(q.len)) {
+                continue;
+            }
+            // Nothing in between along the stretch they share.
+            let blocked = others.iter().any(|&o| {
+                if o == k || o == m {
+                    return false;
+                }
+                let Some((g, l2, h2)) = facing(p, &lines[o]) else { return false };
+                g * gap > 0.0 && g.abs() < gap.abs() - 0.1 && h2.min(hi) - l2.max(lo) > 0.3 * ov
+            });
+            // A filled wall already found has its outline: a line beside it
+            // is something else (a dimension, a step).
+            let both_lines = segs[p.i].layer == Layer::Other && segs[q.i].layer == Layer::Other;
+            if !blocked && both_lines {
+                pairs.push((k, m, gap));
+            }
+        }
+    }
+    // The side each partner is on, seen from each line, and how far.
+    let mut sides: Vec<Vec<(f64, f64)>> = vec![Vec::new(); lines.len()];
+    for &(k, m, gap) in &pairs {
+        sides[k].push((gap.signum(), gap.abs()));
+        let back = cross(lines[m].u, sub(lines[k].a, lines[m].a)).signum();
+        sides[m].push((back, gap.abs()));
+    }
+    let series = |k: usize, side: f64, gap: f64| sides[k].iter().any(|&(s, g)| s != side && g > 0.75 * gap && g < 1.33 * gap);
+    let mut moved = 0;
+    for &(k, m, gap) in &pairs {
+        let back = cross(lines[m].u, sub(lines[k].a, lines[m].a)).signum();
+        if series(k, gap.signum(), gap.abs()) || series(m, back, gap.abs()) {
+            continue;
+        }
+        for i in [lines[k].i, lines[m].i] {
+            if segs[i].layer != Layer::Walls {
+                segs[i].layer = Layer::Walls;
+                moved += 1;
+            }
+        }
+    }
+    moved
 }
 
 /// What a dimension measures: the stretch of the dimension line `segs[line]`
@@ -519,6 +785,24 @@ mod tests {
         let d = classify(&Raw { strokes, ..Raw::default() });
         assert_eq!(d.count(Layer::Hatches), 120);
         assert_eq!(d.count(Layer::Other), 40);
+    }
+
+    #[test]
+    fn walls_drawn_as_two_lines_but_not_the_treads_of_a_stair() {
+        let mut strokes = vec![
+            // A wall 3 mm thick, 40 mm long.
+            stroke([0.0, 0.0], [40.0, 0.0], 0.2),
+            stroke([0.0, 3.0], [40.0, 3.0], 0.2),
+        ];
+        // Six treads 3 mm apart, far from the wall.
+        for k in 0..6 {
+            let y = 50.0 + 3.0 * k as f64;
+            strokes.push(stroke([0.0, y], [12.0, y], 0.2));
+        }
+        let raw = Raw { strokes, scanned: true, ..Raw::default() };
+        let d = classify(&raw);
+        assert_eq!(d.count(Layer::Walls), 2, "{:?}", d.lines);
+        assert_eq!(d.count(Layer::Other), 6);
     }
 
     #[test]
