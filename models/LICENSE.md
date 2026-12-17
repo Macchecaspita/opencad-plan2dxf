@@ -13,3 +13,6 @@ fonte come sopra.
 
 Il modello per trovare le parole (`text-detection.onnx`) non serve: Plan2DXF
 le parole le trova da sé.
+
+L'autore ha confermato il permesso di ridistribuire il modello con questa
+attribuzione: https://github.com/robertknight/ocrs/discussions/297
