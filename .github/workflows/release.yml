@@ -2,6 +2,8 @@
 # - the Open CAD Studio plugin, one library per platform, plus plugin.toml
 #   (the Plugin Manager installs it from here);
 # - the command line `plan2dxf`, one program per platform;
+# - the program in one file (plan2dxf.html) and the command P2DXF for
+#   ProgeCAD and IntelliCAD (plan2dxf.lsp);
 # - the licences of the libraries built in (THIRD_PARTY_LICENSES.txt).
 name: Release
 
@@ -58,8 +60,38 @@ jobs:
           name: ${{ matrix.os }}
           path: dist/*
 
+  program:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: wasm-bindgen version from Cargo.lock
+        id: wb
+        run: echo "version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ steps.wb.outputs.version }}
+      - run: cargo build --release --target wasm32-unknown-unknown -p plan2dxf-web
+      - run: wasm-bindgen --target web --no-typescript --out-dir web/pkg target/wasm32-unknown-unknown/release/plan2dxf_web.wasm
+      # The page, the engine and the model that reads the values (CC BY-SA 4.0,
+      # see models/LICENSE.md) in one file.
+      - run: node scripts/build-single.mjs
+      - name: Stage assets
+        run: |
+          cp cad/plan2dxf.lsp dist/
+          cp models/LICENSE.md dist/LICENZA-modello-OCR.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: program
+          path: |
+            dist/plan2dxf.html
+            dist/plan2dxf.lsp
+            dist/LICENZA-modello-OCR.md
+
   release:
-    needs: build
+    needs: [build, program]
     if: ${{ always() && needs.build.result != 'skipped' }}
     runs-on: ubuntu-latest
     steps:
@@ -100,6 +132,10 @@ jobs:
             echo
             echo "---"
             echo "**Plugin:** in Open CAD Studio, comando \`PLUGINS\` → *Add repository* → \`${GITHUB_REPOSITORY}\` → scegli **${GITHUB_REF_NAME}** → *Install*, poi riavvia."
+            echo
+            echo "**Programma Plan2DXF:** scarica \`plan2dxf.html\` e aprilo con Edge o Chrome (funziona anche senza internet)."
+            echo
+            echo "**ProgeCAD e CMS IntelliCAD:** scarica anche \`plan2dxf.lsp\`, mettilo nella stessa cartella e caricalo con APPLOAD: \`P2DXF_APRI\` apre il programma, \`P2DXF\` inserisce il file .p2d esportato."
             echo
             echo "**Senza Open CAD Studio:** nel browser su https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/ oppure con il programma \`plan2dxf\` qui sotto."
           } >> notes.md
