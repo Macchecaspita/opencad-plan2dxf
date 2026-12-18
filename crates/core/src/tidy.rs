@@ -14,6 +14,10 @@ const SQUARE: f64 = 3.0;
 const IN_LINE: f64 = 0.5;
 /// …and with at most this gap between them (mm).
 const GAP: f64 = 1.2;
+/// Pieces at least this long (mm)…
+const LONG_PIECE: f64 = 5.0;
+/// …join over a gap of up to this (mm).
+const LONG_GAP: f64 = 3.0;
 /// Lines meant to share a coordinate: this far apart at most (mm).
 const ALIGN: f64 = 0.4;
 /// A wall stopping this short of (or this far past) another wall it meets
@@ -139,7 +143,9 @@ pub fn tidy(d: &mut Drawing) -> Tidied {
                     if yj - y > IN_LINE {
                         break;
                     }
-                    if (yj - y).abs() <= IN_LINE && j0 <= x1 + GAP && j1 >= x0 - GAP {
+                    // Long pieces of one line join over a wider gap.
+                    let gap = if x1 - x0 >= LONG_PIECE && j1 - j0 >= LONG_PIECE { LONG_GAP } else { GAP };
+                    if (yj - y).abs() <= IN_LINE && j0 <= x1 + gap && j1 >= x0 - gap {
                         if lj == Layer::Walls {
                             d.lines[i].layer = Layer::Walls;
                         }
@@ -165,6 +171,8 @@ pub fn tidy(d: &mut Drawing) -> Tidied {
             !gone[n - 1]
         });
     }
+    // 2b. The pieces of one slanting line (the slope of a roof) made one.
+    out.merged += join_slanting(d);
     // Scraps: a tiny piece hanging free or from an end, a small loose group.
     out.dropped += drop_scraps(d);
     // 4. The walls meeting each other: an end near another wall (its line
@@ -220,6 +228,122 @@ pub fn tidy(d: &mut Drawing) -> Tidied {
     // it exactly, moving along its own way.
     out.joined += meet(d, |l| l.layer != Layer::Texts, MEET);
     out
+}
+
+/// Pieces of one slanting line: within this angle (degrees), for pieces
+/// long enough for their angle to mean something…
+const SLANT_ANGLE: f64 = 3.0;
+/// …both ends this far at most from the line (mm)…
+const SLANT_ACROSS: f64 = 0.5;
+/// …and with gaps of at most this between them (mm).
+const SLANT_GAP: f64 = 4.0;
+/// A slanting line is gathered from its pieces only from one this long (mm).
+const SLANT_LONG: f64 = 5.0;
+
+/// The line through points weighted (total least squares): a point on it
+/// and its direction.
+fn fit_line(pts: &[(P2, f64)]) -> (P2, P2) {
+    let w: f64 = pts.iter().map(|p| p.1).sum();
+    let c = [pts.iter().map(|p| p.0[0] * p.1).sum::<f64>() / w, pts.iter().map(|p| p.0[1] * p.1).sum::<f64>() / w];
+    let (mut sxx, mut sxy, mut syy) = (0.0, 0.0, 0.0);
+    for (p, k) in pts {
+        let (x, y) = (p[0] - c[0], p[1] - c[1]);
+        sxx += k * x * x;
+        sxy += k * x * y;
+        syy += k * y * y;
+    }
+    let a = 0.5 * (2.0 * sxy).atan2(sxx - syy);
+    (c, [a.cos(), a.sin()])
+}
+
+/// Gathers the pieces of slanting lines (neither level nor plumb) that lie
+/// on one line into that line: the slope of a roof broken by the trace, or
+/// traced a little crooked, comes out whole and straight.
+/// Returns the number of pieces joined to another.
+fn join_slanting(d: &mut Drawing) -> usize {
+    let slanting = |l: &Line| tidied(l) && l.a[0] != l.b[0] && l.a[1] != l.b[1] && dist(l.a, l.b) > SCRAP;
+    let mut order: Vec<usize> = (0..d.lines.len()).filter(|&i| slanting(&d.lines[i])).collect();
+    order.sort_by(|&i, &j| dist(d.lines[j].a, d.lines[j].b).total_cmp(&dist(d.lines[i].a, d.lines[i].b)));
+    let mut used = vec![false; d.lines.len()];
+    let mut gone = vec![false; d.lines.len()];
+    let mut joined = 0;
+    let max_sin = SLANT_ANGLE.to_radians().sin();
+    for &i in &order {
+        if used[i] || dist(d.lines[i].a, d.lines[i].b) < SLANT_LONG {
+            continue;
+        }
+        used[i] = true;
+        let mut group = vec![i];
+        let (mut c, mut u) = {
+            let l = &d.lines[i];
+            let n = dist(l.a, l.b);
+            (l.a, [(l.b[0] - l.a[0]) / n, (l.b[1] - l.a[1]) / n])
+        };
+        let t = |c: P2, u: P2, p: P2| (p[0] - c[0]) * u[0] + (p[1] - c[1]) * u[1];
+        let across = |c: P2, u: P2, p: P2| ((p[0] - c[0]) * u[1] - (p[1] - c[1]) * u[0]).abs();
+        let span = |g: &[usize], c: P2, u: P2, lines: &[Line]| {
+            g.iter().flat_map(|&k| [t(c, u, lines[k].a), t(c, u, lines[k].b)]).fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)))
+        };
+        loop {
+            let (t0, t1) = span(&group, c, u, &d.lines);
+            let mut grew = false;
+            for &j in &order {
+                if used[j] {
+                    continue;
+                }
+                let m = &d.lines[j];
+                let (li, lj) = (d.lines[i].layer, m.layer);
+                if li != lj && !matches!((li, lj), (Layer::Walls, Layer::Other) | (Layer::Other, Layer::Walls)) {
+                    continue;
+                }
+                let n = dist(m.a, m.b);
+                if n > SLANT_LONG && ((m.b[0] - m.a[0]) * u[1] - (m.b[1] - m.a[1]) * u[0]).abs() / n > max_sin {
+                    continue;
+                }
+                if across(c, u, m.a).max(across(c, u, m.b)) > SLANT_ACROSS {
+                    continue;
+                }
+                let (o0, o1) = (t(c, u, m.a).min(t(c, u, m.b)), t(c, u, m.a).max(t(c, u, m.b)));
+                if o0 > t1 + SLANT_GAP || o1 < t0 - SLANT_GAP {
+                    continue;
+                }
+                used[j] = true;
+                group.push(j);
+                grew = true;
+            }
+            if !grew {
+                break;
+            }
+            // The line again, through all the pieces gathered.
+            let pts: Vec<(P2, f64)> = group.iter().flat_map(|&k| { let l = &d.lines[k]; let n = dist(l.a, l.b); [(l.a, n), (l.b, n)] }).collect();
+            (c, u) = fit_line(&pts);
+        }
+        if group.len() < 2 {
+            continue;
+        }
+        let (t0, t1) = span(&group, c, u, &d.lines);
+        let at = |v: f64| [c[0] + u[0] * v, c[1] + u[1] * v];
+        let total: f64 = group.iter().map(|&k| dist(d.lines[k].a, d.lines[k].b)).sum();
+        let width = group.iter().map(|&k| d.lines[k].width * dist(d.lines[k].a, d.lines[k].b)).sum::<f64>() / total;
+        let wall = group.iter().any(|&k| d.lines[k].layer == Layer::Walls);
+        let l = &mut d.lines[i];
+        l.a = at(t0);
+        l.b = at(t1);
+        l.width = width;
+        if wall {
+            l.layer = Layer::Walls;
+        }
+        for &k in &group[1..] {
+            gone[k] = true;
+            joined += 1;
+        }
+    }
+    let mut n = 0;
+    d.lines.retain(|_| {
+        n += 1;
+        !gone[n - 1]
+    });
+    joined
 }
 
 /// Moves the ends of the lines `which` picks onto the line nearest to them

@@ -1,5 +1,9 @@
 # Novità
 
+## [0.12.2]
+
+- Scansioni, prospetti: le falde del tetto escono intere e dritte (i pezzi di una linea obliqua sono riuniti nella retta che passa per tutti); i tratti spessi in obliquo e i nodi d'inchiostro di pochi mm² non diventano più riempimenti pieni; i trattini di un retino non vengono più presi per lettere di una parola, quindi le linee vicine non finiscono più sul layer QUOTE; i pezzi lunghi di una stessa linea si uniscono anche con vuoti fino a 3 mm.
+
 ## [0.12.1]
 
 - Il programma usa il profilo imparato dal plugin (profilo.txt, comando Impara): stessi layer, spessori e scelte delle linee del plugin per Open CAD Studio. Si carica una volta al passo 1 e il browser lo ricorda.

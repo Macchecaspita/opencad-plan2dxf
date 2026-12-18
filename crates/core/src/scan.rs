@@ -590,7 +590,9 @@ fn words(blobs: &[Blob], skip: &[bool], mm: f64) -> (Vec<Option<usize>>, Vec<boo
                 }
                 let hb = d1 - d0 + 1;
                 let (small, big) = (ha.min(hb) as f64, ha.max(hb) as f64);
-                if big > 2.5 * small {
+                // Letters stand at least this tall; dashes side by side
+                // (a hatch, a dotted line) are no word.
+                if big > 2.5 * small || small * mm < GLYPH_TALL {
                     continue;
                 }
                 let gap = b0.saturating_sub(a1 + 1) as f64;
@@ -773,6 +775,13 @@ fn join_pieces(pieces: Vec<Piece>, tol: f64, gap: f64) -> Vec<Piece> {
     out
 }
 
+/// A thick part smaller than this (mm² on the paper) is a knot of ink, not a
+/// filled section: it is followed as lines.
+const KNOT: f64 = 4.0;
+
+/// Letters of a word are at least this tall (mm on the paper).
+const GLYPH_TALL: f64 = 0.7;
+
 /// From a picture to the paths of a page, in mm on the paper.
 /// `dpi`: pixels per inch.
 ///
@@ -821,10 +830,27 @@ pub fn vectorize(g: &Gray, dpi: f64, reader: Option<&crate::ocr::Reader>) -> Sca
     let not_core: Vec<u8> = depth.iter().map(|&d| (d < r3) as u8).collect();
     let to_core = crate::trace::chamfer(&not_core, w, h, false);
     let thick: Vec<u8> = (0..w * h).map(|i| (drawing[i] != 0 && to_core[i] <= r3 + 4) as u8).collect();
-    let thick_ink = Ink { w, h, px: thick };
+    let mut thick_ink = Ink { w, h, px: thick };
     for b in runs_joined(&thick_ink, true, 1) {
         let (from, to, lo, hi) = (b.from as f64, b.to as f64, b.lo as f64, b.hi as f64 + 1.0);
         if (to - from) * (hi - lo) * mm * mm < 0.5 {
+            continue;
+        }
+        // A filled section fills its rectangle. A thick stroke at a slant
+        // (the slope of a roof drawn heavy, a knot of lines) does not: it
+        // is followed as lines instead of becoming a box.
+        let (x0, x1, y0, y1) = (b.from, b.to.saturating_sub(1).max(b.from).min(w - 1), b.lo, b.hi.min(h - 1));
+        let mut n = 0usize;
+        for y in y0..=y1 {
+            n += thick_ink.px[y * w + x0..=y * w + x1].iter().filter(|&&p| p != 0).count();
+        }
+        // A knot of ink a few mm² across (where lines cross or a pen
+        // lingered) is not a section either.
+        let area = (to - from) * (hi - lo) * mm * mm;
+        if (n as f64) < 0.7 * ((x1 - x0 + 1) * (y1 - y0 + 1)) as f64 || area < KNOT {
+            for y in y0..=y1 {
+                thick_ink.px[y * w + x0..=y * w + x1].fill(0);
+            }
             continue;
         }
         let ring = vec![to_mm([from, lo]), to_mm([to, lo]), to_mm([to, hi]), to_mm([from, hi])];
