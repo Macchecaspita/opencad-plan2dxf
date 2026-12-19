@@ -635,14 +635,14 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "plan2dxf"
-version = "0.12.2"
+version = "0.12.3"
 dependencies = [
  "plan2dxf-core",
 ]
 
 [[package]]
 name = "plan2dxf-core"
-version = "0.12.2"
+version = "0.12.3"
 dependencies = [
  "acadrust",
  "fax 0.3.0",
@@ -655,7 +655,7 @@ dependencies = [
 
 [[package]]
 name = "plan2dxf-web"
-version = "0.12.2"
+version = "0.12.3"
 dependencies = [
  "lopdf",
  "plan2dxf-core",

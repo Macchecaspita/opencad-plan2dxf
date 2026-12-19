@@ -55,6 +55,11 @@ jobs:
           mkdir -p dist
           cp "plugin/target/release/${{ matrix.lib }}" "dist/${{ matrix.asset }}"
           cp "target/release/${{ matrix.cli }}" "dist/${{ matrix.cli_asset }}"
+          # What the library was built with (rustc, acadrust, wire schema):
+          # the host loads it only when these match its own build.
+          if [ "${{ matrix.os }}" = windows-latest ]; then
+            cp "$(ls -t plugin/target/release/build/ocs_plugin_api-*/out/version_info.json | head -1)" dist/version_info.json
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.os }}
@@ -150,7 +155,28 @@ jobs:
             echo "::error::the Windows library was not built: nothing published"
             exit 1
           fi
-          cp plugin/plugin.toml THIRD_PARTY_LICENSES.txt dist/
+          if [ ! -f dist/version_info.json ]; then
+            echo "::error::version_info.json of the Windows build is missing"
+            exit 1
+          fi
+          # plugin.toml with the rustc_version, acadrust_source and wire_schema
+          # of the build, as the Plugin Manager asks.
+          node -e '
+            const fs = require("fs");
+            const v = JSON.parse(fs.readFileSync("dist/version_info.json", "utf8"));
+            let t = fs.readFileSync("plugin/plugin.toml", "utf8").replace(/\r/g, "");
+            const api = Number((t.match(/^api_version\s*=\s*(\d+)/m) || [])[1]);
+            if (api !== v.api_version) { console.error(`::error::plugin.toml api_version ${api} != built ${v.api_version}`); process.exit(1); }
+            for (const k of ["rustc_version", "acadrust_source", "wire_schema"]) {
+              if (!v[k]) { console.error(`::error::${k} missing from version_info.json`); process.exit(1); }
+              t = t.replace(new RegExp(`^${k}\\s*=.*\\n`, "m"), "");
+              t = t.replace(/\n*$/, "\n") + `${k} = ${JSON.stringify(v[k])}\n`;
+            }
+            fs.writeFileSync("dist/plugin.toml", t);
+          '
+          rm dist/version_info.json
+          cat dist/plugin.toml
+          cp THIRD_PARTY_LICENSES.txt dist/
           title="Plan2DXF ${GITHUB_REF_NAME}"
           case "$GITHUB_REF_NAME" in v0.*) title="$title (versione di test)";; esac
           if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
