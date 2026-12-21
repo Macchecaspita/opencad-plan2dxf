@@ -1,5 +1,9 @@
 # Novità
 
+## [Non rilasciato]
+
+- Il plugin separato per Open CAD Studio non c'è più in questo progetto: Plan2DXF è una scheda del plugin PDF Tools (dalla 0.4.0), che include questo motore. Le release già pubblicate restano. Pagina web, riga di comando e comando per ProgeCAD e IntelliCAD non cambiano.
+
 ## [0.12.4]
 
 - Plugin compilato per Open CAD Studio v2026.52 (Plugin API 81): con le versioni precedenti questa versione non si carica. Nessun cambiamento nelle funzioni.

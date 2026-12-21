@@ -21,16 +21,3 @@ jobs:
       - run: cargo test --workspace
       - name: Build for the browser
         run: cargo build --release --target wasm32-unknown-unknown -p plan2dxf-web
-
-  plugin:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install the pinned toolchain
-        shell: bash
-        run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: plugin
-      - run: cargo build --release
-        working-directory: plugin

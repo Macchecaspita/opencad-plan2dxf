@@ -40,9 +40,9 @@
       <details>
         <summary>Profilo imparato: <span id="profileState">nessuno</span></summary>
         <p class="hint" id="profileInfo">Nessun profilo: il disegno usa le regole di base.</p>
-        <p class="hint">È il file <b>profilo.txt</b> che il plugin crea con <i>Impara</i> in Open CAD Studio (cartella dei plugin, opencad.plan2dxf). Caricato una volta, il programma lo ricorda.</p>
+        <p class="hint">È il file <b>plan2dxf-profilo.txt</b> che il plugin PDF Tools crea con <i>Impara</i> in Open CAD Studio (su Windows nella cartella %APPDATA%\OpenCADStudio). Caricato una volta, il programma lo ricorda.</p>
         <div class="row">
-          <label class="ghost button">Carica profilo.txt<input id="profileFile" type="file" accept=".txt" hidden></label>
+          <label class="ghost button">Carica il profilo<input id="profileFile" type="file" accept=".txt" hidden></label>
           <button id="profileDrop" class="ghost" hidden>Togli</button>
         </div>
       </details>
@@ -133,7 +133,7 @@
 <footer>
   Plan2DXF <span id="version"></span> · motore in Rust/WebAssembly · funziona anche senza internet ·
   <a href="https://github.com/Macchecaspita/opencad-plan2dxf">codice sorgente</a> ·
-  plugin per Open CAD Studio, comando P2DXF per ProgeCAD e IntelliCAD
+  plugin PDF Tools per Open CAD Studio, comando P2DXF per ProgeCAD e IntelliCAD
 </footer>
 
 <script type="module" src="app.js"></script>

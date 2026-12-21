@@ -22,7 +22,7 @@ Uso:
                   (predefinita: ricavata dai valori)
   --solo-scala    porta il disegno in scala senza adattarlo alle quote
   --metri         disegno in metri invece che in millimetri
-  --profilo F     usa quanto imparato dai disegni corretti (il profilo.txt del plugin)
+  --profilo F     usa quanto imparato dai disegni corretti (plan2dxf-profilo.txt di PDF Tools)
   --dpi           risoluzione della scansione (predefinita: quella scritta nel
                   file, altrimenti 300)
   --modello       file text-recognition.onnx per leggere le scritte delle
@@ -66,7 +66,7 @@ fn main() -> ExitCode {
             "--metri" | "--metres" => opt.metres = true,
             "--profilo" | "--profile" => match args.next().and_then(|f| std::fs::read_to_string(f).ok()) {
                 Some(t) => opt.profile = Some(std::sync::Arc::new(plan2dxf_core::learn::Profile::from_text(&t))),
-                None => return fail("--profilo vuole il file di quanto imparato (profilo.txt)"),
+                None => return fail("--profilo vuole il file di quanto imparato (plan2dxf-profilo.txt)"),
             },
             "--dpi" => match args.next().and_then(|v| v.replace(',', ".").parse::<f64>().ok()) {
                 Some(d) if d > 0.0 => opt.dpi = Some(d),

@@ -1,6 +1,6 @@
 [toolchain]
-# The toolchain of the Open CAD Studio release the plugin is built for; the
-# engine, the command line and the web page use it too.
+# The same toolchain as PDF Tools, the Open CAD Studio plugin that builds this
+# engine in; the command line and the web page use it too.
 channel = "1.99.1"
 profile = "minimal"
 targets = ["wasm32-unknown-unknown"]

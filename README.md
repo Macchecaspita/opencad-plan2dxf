@@ -1,12 +1,13 @@
 # Plan2DXF
 
 **Dal disegno architettonico al DXF, con muri, quote e retini sui loro layer.**
-Plugin per [Open CAD Studio](https://github.com/HakanSeven12/OpenCADStudio),
-**utilizzabile anche senza**: nel browser oppure da riga di comando.
+Nel browser, da riga di comando oppure dentro
+[Open CAD Studio](https://github.com/HakanSeven12/OpenCADStudio), con il plugin
+[PDF Tools](https://github.com/Macchecaspita/opencad-pdf-plugin).
 
 > 🇬🇧 *From an architectural drawing (PDF, later scans and photocopies) to DXF,
-> with walls, dimensions and hatches on their own layers, keeping the colours and widths of the pens. A plugin for Open CAD Studio
-> that also works without it: in the browser or from the command line.*
+> with walls, dimensions and hatches on their own layers, keeping the colours and widths of the pens. It works in
+> the browser, from the command line and inside Open CAD Studio, as a tab of the PDF Tools plugin.*
 
 > **Versione di test (0.x).** Oggi legge i **PDF vettoriali** stampati da un CAD
 > e li porta a grandezza reale seguendo i valori delle quote. Dalle **scansioni**
@@ -20,7 +21,7 @@ Plugin per [Open CAD Studio](https://github.com/HakanSeven12/OpenCADStudio),
 |---|---|---|
 | **Programma Plan2DXF** (`plan2dxf.html`) | Un solo file, da aprire con Edge o Chrome: niente da installare, funziona anche senza internet. Il file del disegno **non lascia il tuo computer**. Ti guida in quattro passi: apri, scegli la parte da ricalcare, conferma le quote una per una, controlla il risultato sovrapposto all'originale ed esporta. | Chiunque, con qualsiasi CAD |
 | **ProgeCAD, CMS IntelliCAD** (e AutoCAD con AutoLISP) | Carica `cad/plan2dxf.lsp` con APPLOAD. `P2DXF_APRI` apre il programma; `P2DXF` inserisce nel disegno il file `.p2d` esportato: linee e testi sui loro layer, le quote disegnate dal CAD con lo stile di quota corrente. | Chi lavora in un CAD IntelliCAD |
-| **Plugin per Open CAD Studio** | In Open CAD Studio: `PLUGINS` → *Add repository* → `Macchecaspita/opencad-plan2dxf` → *Install*, poi riavvia. Scheda **Plan2DXF** → *Importa disegno*; per un PDF di più fogli una finestra chiede quale importare, oppure tutti. | Chi lavora in Open CAD Studio |
+| **Open CAD Studio** | Il plugin [PDF Tools](https://github.com/Macchecaspita/opencad-pdf-plugin) (dalla 0.4.0): `PLUGINS` → *PDF Tools* → *Install*, poi riavvia. Scheda **Plan2DXF** → *Importa disegno*; per un PDF di più fogli una finestra chiede quale importare, oppure tutti. | Chi lavora in Open CAD Studio |
 | **Riga di comando** | Il programma `plan2dxf` dalla pagina delle [release](https://github.com/Macchecaspita/opencad-plan2dxf/releases). | Conversioni di molti file in una volta |
 
 Pagina web (lo stesso programma, sempre aggiornato): **https://macchecaspita.github.io/opencad-plan2dxf/**
@@ -111,12 +112,12 @@ crates/core   il motore (Rust): legge, riconosce, scrive il DXF. Non sa chi lo u
 crates/cli    la riga di comando
 crates/web    il motore per il browser (WebAssembly)
 web/          la pagina web
-plugin/       il collegamento a Open CAD Studio (un workspace a sé)
 ```
 
-Il plugin è solo un sottile collegamento al motore. Se Open CAD Studio cambiasse
-o venisse abbandonato, si tocca solo `plugin/`: pagina web e riga di comando
-continuano a funzionare.
+Il collegamento a Open CAD Studio sta nel plugin [PDF Tools](https://github.com/Macchecaspita/opencad-pdf-plugin),
+che include questo motore. Il vecchio plugin separato si ferma alla versione
+0.12.4: se lo hai ancora, passa a PDF Tools e disinstallalo, altrimenti i
+comandi `P2D_` sono doppi.
 
 ### Compilare
 
@@ -124,22 +125,17 @@ continuano a funzionare.
 cargo test --workspace                 # motore e riga di comando
 .\scripts\build-web.ps1                # pagina web in web/ (serve wasm-bindgen-cli)
 node scripts/build-single.mjs          # dist/plan2dxf.html: il programma in un solo file
-cd plugin; cargo build --release       # plugin per Open CAD Studio
 ```
-
-Il plugin è compilato per **Open CAD Studio v2026.52 (Plugin API 81)**. Per
-un'altra versione del CAD si aggiornano `rev` in `plugin/Cargo.toml` e
-`api_version` in `plugin/plugin.toml`.
 
 ## Addestramento
 
-Il plugin impara dai tuoi disegni corretti. Apri in Open CAD Studio il disegno che hai corretto o ridisegnato a partire da una scansione, premi **Impara** e scegli la scansione (e il foglio). Il plugin ritrova le piante nel tuo disegno, le sovrappone alle sue e impara:
+Dentro Open CAD Studio, la scheda Plan2DXF di PDF Tools impara dai tuoi disegni corretti. Apri il disegno che hai corretto o ridisegnato a partire da una scansione, premi **Impara** e scegli la scansione (e il foglio). Il plugin ritrova le piante nel tuo disegno, le sovrappone alle sue e impara:
 
 - i nomi dei tuoi layer e l'unità (metri o millimetri);
 - gli spessori dei tuoi muri;
 - linea per linea, su quale layer metti le linee che riconosce e quali togli (un piccolo modello «dei vicini più simili»).
 
-Quanto imparato sta nel file `profilo.txt` nella cartella del plugin, sul tuo computer; ogni disegno in più lo arricchisce. Le importazioni successive lo usano; **Dimentica** lo cancella. Dalla riga di comando si usa con `--profilo profilo.txt`.
+Quanto imparato sta sul tuo computer, nel file `plan2dxf-profilo.txt` della cartella di Open CAD Studio (su Windows `%APPDATA%\OpenCADStudio`); ogni disegno in più lo arricchisce. Le importazioni successive lo usano; **Dimentica** lo cancella. Dalla riga di comando si usa con `--profilo plan2dxf-profilo.txt`.
 
 ## Licenza
 

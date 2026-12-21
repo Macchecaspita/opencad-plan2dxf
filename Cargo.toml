@@ -1,9 +1,6 @@
 [workspace]
 resolver = "2"
 members = ["crates/core", "crates/cli", "crates/web"]
-# The Open CAD Studio plugin is its own workspace: it pins the host's API to
-# one CAD release, and nothing else in the repository needs it.
-exclude = ["plugin"]
 
 [workspace.package]
 version = "0.12.4"

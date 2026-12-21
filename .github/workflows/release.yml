@@ -1,10 +1,10 @@
 # Push a tag `v*` to publish a release:
-# - the Open CAD Studio plugin, one library per platform, plus plugin.toml
-#   (the Plugin Manager installs it from here);
 # - the command line `plan2dxf`, one program per platform;
 # - the program in one file (plan2dxf.html) and the command P2DXF for
 #   ProgeCAD and IntelliCAD (plan2dxf.lsp);
 # - the licences of the libraries built in (THIRD_PARTY_LICENSES.txt).
+# The Open CAD Studio plugin is PDF Tools (Macchecaspita/opencad-pdf-plugin),
+# which builds this engine in.
 name: Release
 
 on:
@@ -21,18 +21,12 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            lib: libopencad_plan2dxf_plugin.so
-            asset: opencad.plan2dxf-linux-x86_64.so
             cli: plan2dxf
             cli_asset: plan2dxf-linux-x86_64
           - os: windows-latest
-            lib: opencad_plan2dxf_plugin.dll
-            asset: opencad.plan2dxf-windows-x86_64.dll
             cli: plan2dxf.exe
             cli_asset: plan2dxf-windows-x86_64.exe
           - os: macos-latest
-            lib: libopencad_plan2dxf_plugin.dylib
-            asset: opencad.plan2dxf-macos-aarch64.dylib
             cli: plan2dxf
             cli_asset: plan2dxf-macos-aarch64
     runs-on: ${{ matrix.os }}
@@ -41,25 +35,13 @@ jobs:
       - name: Install the pinned toolchain
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            .
-            plugin
       - run: cargo test --workspace --release
       - run: cargo build --release -p plan2dxf
-      - run: cargo build --release
-        working-directory: plugin
       - name: Stage assets
         shell: bash
         run: |
           mkdir -p dist
-          cp "plugin/target/release/${{ matrix.lib }}" "dist/${{ matrix.asset }}"
           cp "target/release/${{ matrix.cli }}" "dist/${{ matrix.cli_asset }}"
-          # What the library was built with (rustc, acadrust, wire schema):
-          # the host loads it only when these match its own build.
-          if [ "${{ matrix.os }}" = windows-latest ]; then
-            cp "$(ls -t plugin/target/release/build/ocs_plugin_api-*/out/version_info.json | head -1)" dist/version_info.json
-          fi
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.os }}
@@ -107,20 +89,15 @@ jobs:
       - name: Check versions match the tag
         run: |
           tag="${GITHUB_REF_NAME#v}"
-          for f in plugin/plugin.toml plugin/Cargo.toml Cargo.toml; do
-            v=$(grep -m1 '^version' "$f" | cut -d'"' -f2)
-            [ "$v" = "$tag" ] || { echo "::error::$f version $v != tag $GITHUB_REF_NAME"; exit 1; }
-          done
+          v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          [ "$v" = "$tag" ] || { echo "::error::Cargo.toml version $v != tag $GITHUB_REF_NAME"; exit 1; }
       - name: Install the pinned toolchain
         run: rustup toolchain install
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-about
       - name: Licences of the libraries built in
-        run: |
-          (cd plugin && cargo about generate --locked --fail -o ../plugin-licenses.txt licenses/about.hbs)
-          cargo about generate --locked --fail -o cli-licenses.txt licenses/about.hbs
-          { echo "== Plugin per Open CAD Studio =="; cat plugin-licenses.txt; echo; echo "== Programma a riga di comando =="; cat cli-licenses.txt; } > THIRD_PARTY_LICENSES.txt
+        run: cargo about generate --locked --fail -o THIRD_PARTY_LICENSES.txt licenses/about.hbs
       - name: Release notes from CHANGELOG.md
         run: |
           tag="${GITHUB_REF_NAME#v}"
@@ -136,13 +113,13 @@ jobs:
           {
             echo
             echo "---"
-            echo "**Plugin:** in Open CAD Studio, comando \`PLUGINS\` → *Add repository* → \`${GITHUB_REPOSITORY}\` → scegli **${GITHUB_REF_NAME}** → *Install*, poi riavvia."
+            echo "**Open CAD Studio:** Plan2DXF è una scheda del plugin PDF Tools: comando \`PLUGINS\` → *PDF Tools* → *Install*, poi riavvia (https://github.com/Macchecaspita/opencad-pdf-plugin)."
             echo
             echo "**Programma Plan2DXF:** scarica \`plan2dxf.html\` e aprilo con Edge o Chrome (funziona anche senza internet)."
             echo
             echo "**ProgeCAD e CMS IntelliCAD:** scarica anche \`plan2dxf.lsp\`, mettilo nella stessa cartella e caricalo con APPLOAD: \`P2DXF_APRI\` apre il programma, \`P2DXF\` inserisce il file .p2d esportato."
             echo
-            echo "**Senza Open CAD Studio:** nel browser su https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/ oppure con il programma \`plan2dxf\` qui sotto."
+            echo "**Nel browser:** https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/ **Da riga di comando:** il programma \`plan2dxf\` qui sotto."
           } >> notes.md
           cat notes.md
       - name: Publish
@@ -151,31 +128,10 @@ jobs:
         run: |
           mkdir dist
           cp artifacts/*/* dist/ 2>/dev/null || true
-          if [ ! -f dist/opencad.plan2dxf-windows-x86_64.dll ]; then
-            echo "::error::the Windows library was not built: nothing published"
+          if [ ! -f dist/plan2dxf-windows-x86_64.exe ]; then
+            echo "::error::the Windows program was not built: nothing published"
             exit 1
           fi
-          if [ ! -f dist/version_info.json ]; then
-            echo "::error::version_info.json of the Windows build is missing"
-            exit 1
-          fi
-          # plugin.toml with the rustc_version, acadrust_source and wire_schema
-          # of the build, as the Plugin Manager asks.
-          node -e '
-            const fs = require("fs");
-            const v = JSON.parse(fs.readFileSync("dist/version_info.json", "utf8"));
-            let t = fs.readFileSync("plugin/plugin.toml", "utf8").replace(/\r/g, "");
-            const api = Number((t.match(/^api_version\s*=\s*(\d+)/m) || [])[1]);
-            if (api !== v.api_version) { console.error(`::error::plugin.toml api_version ${api} != built ${v.api_version}`); process.exit(1); }
-            for (const k of ["rustc_version", "acadrust_source", "wire_schema"]) {
-              if (!v[k]) { console.error(`::error::${k} missing from version_info.json`); process.exit(1); }
-              t = t.replace(new RegExp(`^${k}\\s*=.*\\n`, "m"), "");
-              t = t.replace(/\n*$/, "\n") + `${k} = ${JSON.stringify(v[k])}\n`;
-            }
-            fs.writeFileSync("dist/plugin.toml", t);
-          '
-          rm dist/version_info.json
-          cat dist/plugin.toml
           cp THIRD_PARTY_LICENSES.txt dist/
           title="Plan2DXF ${GITHUB_REF_NAME}"
           case "$GITHUB_REF_NAME" in v0.*) title="$title (versione di test)";; esac
