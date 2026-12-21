@@ -127,7 +127,7 @@ node scripts/build-single.mjs          # dist/plan2dxf.html: il programma in un 
 cd plugin; cargo build --release       # plugin per Open CAD Studio
 ```
 
-Il plugin è compilato per **Open CAD Studio v2026.51 (Plugin API 66)**. Per
+Il plugin è compilato per **Open CAD Studio v2026.52 (Plugin API 81)**. Per
 un'altra versione del CAD si aggiornano `rev` in `plugin/Cargo.toml` e
 `api_version` in `plugin/plugin.toml`.
 

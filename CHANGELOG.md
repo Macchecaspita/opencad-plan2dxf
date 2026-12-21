@@ -1,5 +1,9 @@
 # Novità
 
+## [0.12.4]
+
+- Plugin compilato per Open CAD Studio v2026.52 (Plugin API 81): con le versioni precedenti questa versione non si carica. Nessun cambiamento nelle funzioni.
+
 ## [0.12.3]
 
 - Release: il plugin.toml pubblicato riporta anche rustc_version, acadrust_source e wire_schema della compilazione, come chiede il Plugin Manager di Open CAD Studio; nella release ci sono anche il programma in un file (plan2dxf.html) e il comando per ProgeCAD e IntelliCAD (plan2dxf.lsp).
